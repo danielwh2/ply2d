@@ -199,6 +199,8 @@ export interface SpanSprite {
   runs: Int16Array | Int32Array;
   px: Uint32Array;
   dz: Float32Array;
+  /** Packed slice id per span pixel. 255 denotes an outline without a pick target. */
+  slices?: Uint8Array;
   minDx: number;
   minDy: number;
   maxDx: number;

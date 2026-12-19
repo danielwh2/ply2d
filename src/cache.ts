@@ -27,6 +27,7 @@ export function bakeSpanSprite(stage: Stage, anchorX: number, anchorY: number, b
   const runsL: number[] = [];
   const pxL: number[] = [];
   const dzL: number[] = [];
+  const slices: number[] = [];
   let minDx = 1e9, minDy = 1e9, maxDx = -1e9, maxDy = -1e9;
   for (let y = y0; y <= y1; y++) {
     const row = y * aw;
@@ -39,7 +40,9 @@ export function bakeSpanSprite(stage: Stage, anchorX: number, anchorY: number, b
         const i = row + x;
         pxL.push(buf32[i]);
         let z = zBuf[i];
-        if (idBuf[i] === 0 && z < -1e8) {
+        const outline = idBuf[i] === 0 && z < -1e8;
+        slices.push(outline ? 255 : idBuf[i] & 127);
+        if (outline) {
           let nz = -Infinity;
           if (x > 0 && idBuf[i - 1] !== 0 && zBuf[i - 1] > nz) nz = zBuf[i - 1];
           if (x + 1 < aw && idBuf[i + 1] !== 0 && zBuf[i + 1] > nz) nz = zBuf[i + 1];
@@ -68,6 +71,7 @@ export function bakeSpanSprite(stage: Stage, anchorX: number, anchorY: number, b
     runs: wide ? new Int32Array(runsL) : new Int16Array(runsL),
     px: new Uint32Array(pxL),
     dz: new Float32Array(dzL),
+    slices: new Uint8Array(slices),
     minDx: rMinDx,
     minDy: rMinDy,
     maxDx: rMaxDx,
@@ -121,7 +125,8 @@ export function createTurntableCache(
 
 /**
  * Blit a span-packed sprite into `stage` at integer `(x, y)`. Set `ignoreZ: true` when instances
- * are already Y-sorted for pure opaque-run writes with zero depth reads/writes.
+ * are already Y-sorted. With no partId this skips depth reads and writes.
+ * Pass a scene partId to record hit data, including depth, for the visible instance.
  */
 export function blitCachedSprite(
   stage: Stage,
@@ -129,7 +134,7 @@ export function blitCachedSprite(
   x: number,
   y: number,
   baseDepth = 0,
-  { ignoreZ = false }: { ignoreZ?: boolean } = {},
+  { ignoreZ = false, partId = 0 }: { ignoreZ?: boolean; partId?: number } = {},
 ): void {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const cx = Math.round(x), cy = Math.round(y);
@@ -138,6 +143,32 @@ export function blitCachedSprite(
   const { runCount, runs, px, dz } = sp;
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
+  // A cached pose can be shared by several scene entities. Bind the entity
+  // at blit time, keeping the slice of the pose's visible surface.
+  if (partId) {
+    const part = partId << 7;
+    for (let r = 0; r < runCount; r++) {
+      const ro = r * 3;
+      const py = cy + runs[ro], xs = cx + runs[ro + 1], len = runs[ro + 2];
+      if (py >= 0 && py < ah) {
+        const row = py * aw + xs;
+        const stop = Math.min(len, aw - xs);
+        for (let k = Math.max(0, -xs); k < stop; k++) {
+          const di = row + k, si = off + k;
+          const d = baseDepth + dz[si];
+          if (!ignoreZ && !(d > zBuf[di])) continue;
+          const slice = sp.slices?.[si] ?? 0;
+          buf32[di] = px[si];
+          idBuf[di] = slice === 255 ? 0 : part | slice;
+          zBuf[di] = d;
+          emiBuf[di] = 0;
+        }
+      }
+      off += len;
+    }
+    stage.markDirty?.(bx0, by0, bx1, by1);
+    return;
+  }
   if (inside && ignoreZ) {
     for (let r = 0; r < runCount; r++) {
       const ro = r * 3;

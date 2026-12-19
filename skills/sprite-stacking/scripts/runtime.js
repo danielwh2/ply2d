@@ -1076,6 +1076,7 @@ function bakeSpanSprite(stage, anchorX, anchorY, baseDepth = 0) {
   const runsL = [];
   const pxL = [];
   const dzL = [];
+  const slices = [];
   let minDx = 1e9, minDy = 1e9, maxDx = -1e9, maxDy = -1e9;
   for (let y = y0; y <= y1; y++) {
     const row = y * aw;
@@ -1088,7 +1089,9 @@ function bakeSpanSprite(stage, anchorX, anchorY, baseDepth = 0) {
         const i = row + x;
         pxL.push(buf32[i]);
         let z = zBuf[i];
-        if (idBuf[i] === 0 && z < -1e8) {
+        const outline = idBuf[i] === 0 && z < -1e8;
+        slices.push(outline ? 255 : idBuf[i] & 127);
+        if (outline) {
           let nz = -Infinity;
           if (x > 0 && idBuf[i - 1] !== 0 && zBuf[i - 1] > nz) nz = zBuf[i - 1];
           if (x + 1 < aw && idBuf[i + 1] !== 0 && zBuf[i + 1] > nz) nz = zBuf[i + 1];
@@ -1117,6 +1120,7 @@ function bakeSpanSprite(stage, anchorX, anchorY, baseDepth = 0) {
     runs: wide ? new Int32Array(runsL) : new Int16Array(runsL),
     px: new Uint32Array(pxL),
     dz: new Float32Array(dzL),
+    slices: new Uint8Array(slices),
     minDx: rMinDx,
     minDy: rMinDy,
     maxDx: rMaxDx,
@@ -1165,7 +1169,7 @@ function createTurntableCache(renderFn, { steps = 72, size = 128, anchorX = size
     }
   };
 }
-function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = {}) {
+function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false, partId = 0 } = {}) {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const cx = Math.round(x), cy = Math.round(y);
   const bx0 = cx + sp.minDx, by0 = cy + sp.minDy, bx1 = cx + sp.maxDx, by1 = cy + sp.maxDy;
@@ -1173,6 +1177,30 @@ function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = 
   const { runCount, runs, px, dz } = sp;
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
+  if (partId) {
+    const part = partId << 7;
+    for (let r = 0; r < runCount; r++) {
+      const ro = r * 3;
+      const py = cy + runs[ro], xs = cx + runs[ro + 1], len = runs[ro + 2];
+      if (py >= 0 && py < ah) {
+        const row = py * aw + xs;
+        const stop = Math.min(len, aw - xs);
+        for (let k = Math.max(0, -xs); k < stop; k++) {
+          const di = row + k, si = off + k;
+          const d = baseDepth + dz[si];
+          if (!ignoreZ && !(d > zBuf[di])) continue;
+          const slice = sp.slices?.[si] ?? 0;
+          buf32[di] = px[si];
+          idBuf[di] = slice === 255 ? 0 : part | slice;
+          zBuf[di] = d;
+          emiBuf[di] = 0;
+        }
+      }
+      off += len;
+    }
+    stage.markDirty?.(bx0, by0, bx1, by1);
+    return;
+  }
   if (inside && ignoreZ) {
     for (let r = 0; r < runCount; r++) {
       const ro = r * 3;

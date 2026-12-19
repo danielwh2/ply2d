@@ -311,7 +311,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
           const sp = e.cache.get(e.yaw);
           const sx = q.originX + e.x;
           const sy = q.originY + e.y * camera.squash - e.z * camera.lift;
-          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive });
+          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive, partId: e.pickId });
         }
       }
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);
