@@ -72,6 +72,11 @@ interface GltfAccessor {
   count: number;
   type: string;
   normalized?: boolean;
+  sparse?: {
+    count: number;
+    indices: { bufferView: number; byteOffset?: number; componentType: number };
+    values: { bufferView: number; byteOffset?: number };
+  };
 }
 
 interface GltfBufferView {
@@ -130,15 +135,22 @@ function readAccessor(gltf: GltfJson, bin: Uint8Array, index: number): { count: 
   if (!acc) throw new Error(`Missing glTF accessor ${index}`);
   const comps = typeCount(acc.type);
   const out = new Float32Array(acc.count * comps);
-  if (acc.bufferView === undefined) return { count: acc.count, comps, data: out };
-  const bv = gltf.bufferViews?.[acc.bufferView];
-  if (!bv) throw new Error(`Missing glTF bufferView ${acc.bufferView}`);
   const cSize = componentSize(acc.componentType);
-  const stride = bv.byteStride ?? cSize * comps;
-  const base = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+  const elementSize = cSize * comps;
   const dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
-  for (let i = 0; i < acc.count; i++) {
-    const off = base + i * stride;
+  const view = (id: number, offset: number, n: number, size: number, dense = false) => {
+    const bv = gltf.bufferViews?.[id];
+    if (!bv) throw new Error(`Missing glTF bufferView ${id}`);
+    const stride = dense ? bv.byteStride ?? size : size;
+    const bytes = n ? (n - 1) * stride + size : 0;
+    const base = (bv.byteOffset ?? 0) + offset;
+    if (offset < 0 || offset + bytes > bv.byteLength || base + bytes > bin.length) {
+      throw new Error(`Accessor ${index} exceeds glTF bufferView ${id}`);
+    }
+    return { base, stride };
+  };
+  // Both dense values and sparse replacements use the accessor's normalization.
+  const writeElement = (i: number, off: number) => {
     for (let k = 0; k < comps; k++) {
       const p = off + k * cSize;
       let v: number;
@@ -152,6 +164,27 @@ function readAccessor(gltf: GltfJson, bin: Uint8Array, index: number): { count: 
         default: throw new Error(`Unsupported glTF componentType ${acc.componentType}`);
       }
       out[i * comps + k] = v;
+    }
+  };
+  if (acc.bufferView !== undefined) {
+    const { base, stride } = view(acc.bufferView, acc.byteOffset ?? 0, acc.count, elementSize, true);
+    for (let i = 0; i < acc.count; i++) writeElement(i, base + i * stride);
+  }
+  if (acc.sparse) {
+    const { count, indices, values } = acc.sparse;
+    const ct = indices.componentType;
+    if (!Number.isInteger(count) || count <= 0 || count > acc.count || ![5121, 5123, 5125].includes(ct)) {
+      throw new Error(`Invalid sparse accessor ${index}`);
+    }
+    const ids = view(indices.bufferView, indices.byteOffset ?? 0, count, componentSize(ct));
+    const data = view(values.bufferView, values.byteOffset ?? 0, count, elementSize);
+    let prev = -1;
+    for (let j = 0; j < count; j++) {
+      const p = ids.base + j * ids.stride;
+      const id = ct === 5121 ? dv.getUint8(p) : ct === 5123 ? dv.getUint16(p, true) : dv.getUint32(p, true);
+      if (id <= prev || id >= acc.count) throw new Error(`Invalid sparse index ${id} in accessor ${index}`);
+      writeElement(id, data.base + j * elementSize);
+      prev = id;
     }
   }
   return { count: acc.count, comps, data: out };
