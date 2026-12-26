@@ -740,6 +740,46 @@ describe("depth and effects", () => {
     expect(at(true)).toBe(at(false));
   });
 
+  it("leaves no stale glow or ID below effects and composited stages", () => {
+    const lit = () => { const s = P.createStage(20, 20); s.clear(0); for (let y = 0; y < 20; y++) for (let x = 0; x < 20; x++) s.setPixel(x, y, 0xff0000ff, 5, 3 << 7, 1); return s; };
+    const strip = F.decodeVfxStrip({ width: 1, height: 1, data: Uint8ClampedArray.of(9, 9, 9, 255) }, { frames: 1, fw: 1, fh: 1 } as P.VfxStripSpec);
+    let s = lit();
+    F.blitVfxFrame(s, strip, 0, 10, 10, 9);
+    expect(s.pick(10, 10)).toBeNull();
+    s = lit();
+    F.blitVfxFrame(s, strip, 0, 10, 10, 9, { ignoreZ: true });
+    expect(s.pick(10, 10)).toMatchObject({ partId: 3, emissive: false });
+
+    s = lit();
+    const fx = F.createFxBuffer(20, 20);
+    F.splatFxDiscZ(fx, s, 10, 10, 4, 255, 1, 90);
+    F.compositeFxZ(fx, s, { 1: [0xffffffff] });
+    expect(s.pick(10, 10)).toMatchObject({ partId: 3, emissive: false });
+    expect(s.pick(1, 1)).toMatchObject({ emissive: true });
+
+    const actor = P.createStage(4, 4);
+    actor.clear(0);
+    actor.setPixel(1, 1, 0xff00ff00, 0, 7 << 7);
+    s = lit();
+    P.compositeStage(s, actor, 5, 5, 90, { writeDepth: false });
+    expect(s.pick(6, 6)).toMatchObject({ partId: 3, emissive: false });
+    s = lit();
+    P.compositeStage(s, actor, 5, 5, -90, { depthTest: false });
+    expect(s.pick(6, 6)).toMatchObject({ partId: 7, depth: 5, emissive: false });
+  });
+
+  it("sorts the parts of one actor against each other through selfId", () => {
+    const dst = P.createStage(8, 8), part = P.createStage(4, 4);
+    dst.clear(0);
+    for (const [col, depth] of [[0xff0000ff, 9], [0xff00ff00, 2]]) {
+      part.clear(0);
+      part.setPixel(1, 1, col, 0, 1 << 7);
+      P.compositeStage(dst, part, 2, 2, depth, { selfId: 5 << 7, depthTest: false });
+    }
+    expect(dst.buf32[3 * 8 + 3]).toBe(0xff0000ff);
+    expect(dst.pick(3, 3)?.partId).toBe(5);
+  });
+
   it("a decal over a glowing voxel is not picked as glowing", () => {
     const s = P.createStage(8, 8);
     s.clear(0);

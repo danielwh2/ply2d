@@ -91,7 +91,10 @@ export interface StagePickResult {
 }
 
 export interface CompositeStageOptions {
-  /** Skip occlusion checks against cells already carrying this exact raw ID (avoids self-culling when scaled < 1). */
+  /**
+   * Raw ID (`partId << 7`) written for every visible source pixel in place of its own. Cells that already carry it are
+   * depth-tested even with `depthTest: false`, so an actor composited part by part sorts against itself.
+   */
   selfId?: number;
   /** Write visible solid source depths/IDs back into the destination stage. */
   writeDepth?: boolean;

@@ -33,6 +33,8 @@ export function decodeVfxStrip(imgData: RgbaImage, spec: VfxStripSpec): VfxStrip
 
 /**
  * Blit one opaque pixel-art VFX frame into `stage`, depth-tested against the shared `zBuf`.
+ * The frame covers what it hides, so its pixels are not picked. With `ignoreZ` it is an overlay: only colour is
+ * written, and picking still finds the entity below.
  */
 export function blitVfxFrame(
   stage: Stage,
@@ -43,7 +45,7 @@ export function blitVfxFrame(
   depth: number,
   { scale = 1.0, flipX = false, ignoreZ = false }: { scale?: number; flipX?: boolean; ignoreZ?: boolean } = {},
 ): void {
-  const { aw, ah, buf32, zBuf } = stage;
+  const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const fi = clamp(Math.floor(frameIdx), 0, sheet.frames - 1);
   const fr = sheet.list[fi];
   const { fw, fh, ax, ay } = sheet;
@@ -68,7 +70,8 @@ export function blitVfxFrame(
       if (!fr.occ[si]) continue;
       const di = dRow + px;
       if (!ignoreZ && !(depth > zBuf[di])) continue;
-      if (!ignoreZ) zBuf[di] = depth;
+      if (!ignoreZ) { zBuf[di] = depth; idBuf[di] = 0; }
+      emiBuf[di] = 0;
       buf32[di] = fr.px32[si];
     }
   }
@@ -158,6 +161,7 @@ export function splatFxDiscZ(
 /**
  * Quantize `fx` scalar density puffs into `stage.buf32` using per-kind packed-RGBA color ramps
  * (darkest -> brightest), with a depth-aware 1px outline that never bleeds onto closer voxels.
+ * Puffs hide the glow below them but write no depth or ID, so picking reaches through them.
  */
 export function compositeFxZ(
   fx: FxBuffer,
@@ -166,7 +170,7 @@ export function compositeFxZ(
   { outlineCol = packRgba(20, 22, 28), outline = true }: { outlineCol?: number; outline?: boolean } = {},
 ): void {
   const { aw, ah, kind, val, z } = fx;
-  const { buf32, zBuf } = stage;
+  const { buf32, zBuf, emiBuf } = stage;
   let dMinX = aw, dMinY = ah, dMaxX = -1, dMaxY = -1;
 
   for (let y = 0; y < ah; y++) {
@@ -179,6 +183,7 @@ export function compositeFxZ(
         if (!ramp || ramp.length === 0) continue;
         const ri = Math.min(ramp.length - 1, Math.floor((val[i] / 255) * ramp.length));
         buf32[i] = ramp[ri] >>> 0;
+        emiBuf[i] = 0;
         if (x < dMinX) dMinX = x;
         if (x > dMaxX) dMaxX = x;
         if (y < dMinY) dMinY = y;
@@ -191,6 +196,7 @@ export function compositeFxZ(
         if (y + 1 < ah && kind[i + aw] > 0) nz = Math.max(nz, z[i + aw]);
         if (nz > -Infinity && nz >= zBuf[i]) {
           buf32[i] = outlineCol >>> 0;
+          emiBuf[i] = 0;
           if (x < dMinX) dMinX = x;
           if (x > dMaxX) dMaxX = x;
           if (y < dMinY) dMinY = y;

@@ -155,17 +155,13 @@ export function compositeStage(
       const di = dRow + px;
       const curId = dst.idBuf[di];
       // Pixels without an ID can still have depth, such as a cached sprite or a VFX frame.
-      if (depthTest && (selfId === 0 || curId !== selfId) && wd < dst.zBuf[di]) {
-        continue;
-      }
-      if (selfId !== 0 && curId === selfId && wd < dst.zBuf[di]) {
-        continue;
-      }
+      if (wd < dst.zBuf[di] && (depthTest || (selfId !== 0 && curId === selfId))) continue;
       dst.buf32[di] = col;
-      if (writeDepth && (curId === 0 || wd >= dst.zBuf[di])) {
-        dst.zBuf[di] = wd;
+      dst.emiBuf[di] = src.emiBuf[si];
+      if (writeDepth) {
+        // Drawn over something closer (depthTest off), the pixel is the actor's but keeps the closer depth.
+        if (curId === 0 || wd >= dst.zBuf[di]) dst.zBuf[di] = wd;
         dst.idBuf[di] = selfId !== 0 ? selfId : sId;
-        dst.emiBuf[di] = src.emiBuf[si];
       }
       if (px < dMinX) dMinX = px;
       if (px > dMaxX) dMaxX = px;
