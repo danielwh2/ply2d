@@ -27,6 +27,7 @@ export function bakeSpanSprite(stage: Stage, anchorX: number, anchorY: number, b
   const runsL: number[] = [];
   const pxL: number[] = [];
   const dzL: number[] = [];
+  const outlineL: number[] = [];
   let minDx = 1e9, minDy = 1e9, maxDx = -1e9, maxDy = -1e9;
   for (let y = y0; y <= y1; y++) {
     const row = y * aw;
@@ -39,7 +40,9 @@ export function bakeSpanSprite(stage: Stage, anchorX: number, anchorY: number, b
         const i = row + x;
         pxL.push(buf32[i]);
         let z = zBuf[i];
-        if (idBuf[i] === 0 && z < -1e8) {
+        const outline = idBuf[i] === 0 && z < -1e8;
+        outlineL.push(outline ? 1 : 0);
+        if (outline) {
           let nz = -Infinity;
           if (x > 0 && idBuf[i - 1] !== 0 && zBuf[i - 1] > nz) nz = zBuf[i - 1];
           if (x + 1 < aw && idBuf[i + 1] !== 0 && zBuf[i + 1] > nz) nz = zBuf[i + 1];
@@ -68,6 +71,7 @@ export function bakeSpanSprite(stage: Stage, anchorX: number, anchorY: number, b
     runs: wide ? new Int32Array(runsL) : new Int16Array(runsL),
     px: new Uint32Array(pxL),
     dz: new Float32Array(dzL),
+    outline: new Uint8Array(outlineL),
     minDx: rMinDx,
     minDy: rMinDy,
     maxDx: rMaxDx,

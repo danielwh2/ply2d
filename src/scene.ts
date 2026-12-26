@@ -171,11 +171,14 @@ interface DrawnSprite {
 }
 
 /** Relative depth of a cached sprite at a pixel from its anchor, or null where it is transparent. */
-function spriteDepthAt({ runCount, runs, dz, minDx, maxDx, minDy, maxDy }: SpanSprite, dx: number, dy: number): number | null {
+function spriteDepthAt({ runCount, runs, dz, outline, minDx, maxDx, minDy, maxDy }: SpanSprite, dx: number, dy: number): number | null {
   if (dx < minDx || dx > maxDx || dy < minDy || dy > maxDy) return null;
   for (let r = 0, off = 0; r < runCount; r++) {
     const x0 = runs[r * 3 + 1], len = runs[r * 3 + 2];
-    if (runs[r * 3] === dy && dx >= x0 && dx < x0 + len) return dz[off + dx - x0];
+    if (runs[r * 3] === dy && dx >= x0 && dx < x0 + len) {
+      // Outlines are not pickable, as for live volumes.
+      return outline?.[off + dx - x0] ? null : dz[off + dx - x0];
+    }
     off += len;
   }
   return null;
