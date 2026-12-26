@@ -902,3 +902,17 @@ describe("lettering reads the right way round", () => {
     expect([rgbAt(2, 0, 0), rgbAt(3, 0, 0)]).toEqual([[0, 0, 255], [255, 0, 0]]);
   });
 });
+
+describe("normals of parts one voxel thick", () => {
+  it("lean the way compute_normals in views_to_slices.py leans them", () => {
+    const mid = (w: number, l: number, h: number) => {
+      const vol = P.computeNormals(block(w, l, h));
+      const sid = vol.voxId[(h >> 1) * vol.strideZ + (l >> 1) * w + (w >> 1)];
+      return [...vol.vNorm!.slice(sid * 3, sid * 3 + 3)];
+    };
+    expect(mid(5, 5, 1)).toEqual([0, 0, 127]);
+    expect(mid(1, 5, 5)).toEqual([90, 0, 90]);
+    expect(mid(5, 1, 5)).toEqual([0, 90, 90]);
+    expect(mid(1, 1, 5)).toEqual([90, 0, 90]);
+  });
+});

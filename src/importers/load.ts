@@ -26,6 +26,11 @@ export interface LoadVolumeOptions extends ParseVoxOptions, ParseObjOptions, Par
   format?: VolumeFormat;
   /** Required when loading a raw horizontal PNG slice strip without a `.stack.json` manifest. */
   slices?: number;
+  /**
+   * Compute smooth 3D normals. On by default for models (`.vox`, `.aseprite`, `.glb`, `.obj`). PNG strips and
+   * manifests without a normals map are shown as drawn unless this is `true`, as many have their shading painted in.
+   */
+  normals?: boolean;
   normalsMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
   materialsMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
   emissiveMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;

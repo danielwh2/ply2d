@@ -350,8 +350,8 @@ export function computeNormals(vol: Volume): Volume {
           const openX = !at(x - 1, y, z) && !at(x + 1, y, z);
           const openY = !at(x, y - 1, z) && !at(x, y + 1, z);
           if (openZ) { nx = 0; ny = 0; nz = 1; }
-          else if (openX && !openY) { nx = 0.707; ny = 0; nz = 0.707; }
-          else if (openY && !openX) { nx = 0; ny = -0.707; nz = 0.707; }
+          else if (openX) { nx = 0.7071; ny = 0; nz = 0.7071; }
+          else if (openY) { nx = 0; ny = 0.7071; nz = 0.7071; }
           else { nx = 0; ny = 0; nz = 1; }
         } else {
           const inv = 1 / mag;
