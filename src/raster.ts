@@ -424,7 +424,7 @@ export function drawProjectedShadow(
         const kSw = Math.pow(lz * invH, swayPow);
         wx += swayX * kSw; wy += swayY * kSw;
       }
-      if (sliceSpread > 1.01 || sliceSpread < 0.95) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
+      if (sliceSpread > 1.05 || sliceSpread < 0.95) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
       wz = Math.max(0, wz);
       const sxp = Math.round(originX + wx + wz * shiftX);
       const syp = Math.round(originY + (wy + wz * shiftY) * squash);

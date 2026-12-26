@@ -998,7 +998,7 @@ function drawProjectedShadow(stage, instances, {
         wx += swayX * kSw;
         wy += swayY * kSw;
       }
-      if (sliceSpread > 1.01 || sliceSpread < 0.95) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
+      if (sliceSpread > 1.05 || sliceSpread < 0.95) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
       wz = Math.max(0, wz);
       const sxp = Math.round(originX + wx + wz * shiftX);
       const syp = Math.round(originY + (wy + wz * shiftY) * squash);
@@ -1751,7 +1751,7 @@ function decodeVfxStrip(imgData, spec) {
   return { frames, fw, fh, ax: anchor[0], ay: anchor[1], list };
 }
 function blitVfxFrame(stage, sheet, frameIdx, cx, cy, depth, { scale = 1, flipX = false, ignoreZ = false } = {}) {
-  const { aw, ah, buf32, zBuf } = stage;
+  const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const fi = clamp(Math.floor(frameIdx), 0, sheet.frames - 1);
   const fr = sheet.list[fi];
   const { fw, fh, ax, ay } = sheet;
@@ -1775,7 +1775,11 @@ function blitVfxFrame(stage, sheet, frameIdx, cx, cy, depth, { scale = 1, flipX 
       if (!fr.occ[si]) continue;
       const di = dRow + px;
       if (!ignoreZ && !(depth > zBuf[di])) continue;
-      if (!ignoreZ) zBuf[di] = depth;
+      if (!ignoreZ) {
+        zBuf[di] = depth;
+        idBuf[di] = 0;
+      }
+      emiBuf[di] = 0;
       buf32[di] = fr.px32[si];
     }
   }

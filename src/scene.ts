@@ -444,6 +444,7 @@ export function createLoop(
   onRender: (alpha: number, elapsed: number) => void,
   { fixedDt = 1 / 60, maxFrameDt = 0.1 }: { fixedDt?: number; maxFrameDt?: number } = {},
 ): FixedLoop {
+  if (!(fixedDt > 1e-6)) throw new RangeError(`createLoop fixedDt must be a positive number of seconds, got ${fixedDt}`);
   let rafId = 0;
   let running = false;
   let lastMs = 0;

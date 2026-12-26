@@ -343,6 +343,7 @@ export interface GaitController {
   fy: Float64Array;
   fz: Float64Array;
   active: Uint8Array;
+  /** Every footfall since `reset()`, oldest first. In a long run, empty it with `stepEvents.length = 0` once read. */
   stepEvents: GaitStepEvent[];
 }
 

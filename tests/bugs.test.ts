@@ -146,6 +146,12 @@ describe("createLoop", () => {
   }));
 });
 
+describe("createLoop fixedDt", () => {
+  it.each([0, -1, NaN])("rejects %d, which would tick for ever or not at all", (fixedDt) => {
+    expect(() => S.createLoop(() => {}, () => {}, { fixedDt })).toThrow(RangeError);
+  });
+});
+
 describe("wrapAngle", () => {
   it("returns for huge and non-finite angles", () => {
     const calls: number[] = [];
@@ -641,6 +647,24 @@ describe("sliceSpread below 1", () => {
       return rows.length;
     };
     expect(height(0.5)).toBeLessThan(height(1) - 7);
+  });
+});
+
+describe("sliceSpread close to 1", () => {
+  it("moves the shadow only when it moves the slices", () => {
+    const draw = (sliceSpread: number) => {
+      const stage = P.createStage(160, 160);
+      stage.clear(0);
+      const inst = { vol: block(6, 6, 70), M: P.rotZXY(0, 0, 0), bx: 0, by: 0, bz: 0, sliceSpread };
+      P.drawProjectedShadow(stage, [inst], { originX: 40, originY: 100 });
+      const shadow = [...stage.buf32];
+      P.drawVolumeInverse(stage, inst.vol, { ...inst, partId: 1 }, { originX: 40, originY: 100, light: P.makeLight() });
+      return { shadow, body: [...stage.idBuf].map((id) => id >> 7) };
+    };
+    const one = draw(1), near = draw(1.04), far = draw(1.2);
+    expect(near).toEqual(one);
+    expect(far.shadow).not.toEqual(one.shadow);
+    expect(far.body).not.toEqual(one.body);
   });
 });
 
