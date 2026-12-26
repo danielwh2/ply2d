@@ -41,7 +41,8 @@ it("applies sparse positions to both zero and dense bases before node transforms
   for (const ct of [5121, 5123, 5125]) for (const dense of [true, false]) {
     const [tri] = (await parseGlb(triangle(ct, dense))).triangles;
     expect([tri.a, tri.b, tri.c]).toEqual([[2, 0, 0], [3, 0, 0], [2, 1, 0]]);
-    expect([tri.ca, tri.cb, tri.cc]).toEqual([[255, 0, 0], [255, 128, 0], [128, 0, 255]]);
+    // Vertex colours are linear light; main stores them as sRGB bytes (128 becomes 188).
+    expect([tri.ca, tri.cb, tri.cc]).toEqual([[255, 0, 0], [255, 188, 0], [188, 0, 255]]);
   }
 });
 
