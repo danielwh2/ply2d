@@ -144,7 +144,8 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
         } else if (celType === 1 && dStart + 18 <= dEnd) {
           const linkedFrame = dv.getUint16(dStart + 16, true);
           const linked = frameCels[linkedFrame]?.get(layerIndex);
-          if (linked) cels.set(layerIndex, linked);
+          // A link shares only image data. Position and opacity are local to this frame.
+          if (linked) cels.set(layerIndex, { ...linked, x, y, opacity });
         } else if (celType === 2 && dStart + 20 <= dEnd) {
           const cw = dv.getUint16(dStart + 16, true);
           const ch = dv.getUint16(dStart + 18, true);
