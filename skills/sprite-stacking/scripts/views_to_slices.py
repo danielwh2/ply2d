@@ -814,7 +814,7 @@ def build_html_viewer(vol: np.ndarray, views: list[np.ndarray], out_path: Path, 
     marker = "/*__EMBEDDED_STACK__*/null"
     if marker not in html:
         raise RuntimeError(f"Template marker not found in {template_path}")
-    out_path.write_text(html.replace(marker, json.dumps(payload), 1), encoding="utf-8")
+    out_path.write_text(html.replace(marker, json.dumps(payload).replace("</", "<\\/"), 1), encoding="utf-8")
 
 
 def main() -> None:

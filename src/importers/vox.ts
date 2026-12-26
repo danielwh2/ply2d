@@ -119,10 +119,11 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
   const matMap = new Map<number, { material: MaterialId; emissive: boolean }>();
 
   type Node =
-    | { kind: "trn"; child: number; t: Vec3; r: [Vec3, Vec3, Vec3]; hidden: boolean }
+    | { kind: "trn"; child: number; layer: number; t: Vec3; r: [Vec3, Vec3, Vec3]; hidden: boolean }
     | { kind: "grp"; children: number[] }
     | { kind: "shp"; modelIds: number[] };
   const nodes = new Map<number, Node>();
+  const hiddenLayers = new Set<number>();
   const idRot: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
   const walk = (start: number, end: number) => {
@@ -164,6 +165,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
         const nodeId = dv.getInt32(cStart, true);
         const [attrs, afterAttrs] = readDict(bytes, dv, cStart + 4);
         const child = dv.getInt32(afterAttrs, true);
+        const layer = dv.getInt32(afterAttrs + 8, true);
         const numFrames = dv.getInt32(afterAttrs + 12, true);
         let t: Vec3 = [0, 0, 0];
         let r = idRot;
@@ -178,7 +180,10 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
             if (Number.isInteger(rb)) r = decodeVoxRotation(rb);
           }
         }
-        nodes.set(nodeId, { kind: "trn", child, t, r, hidden: attrs._hidden === "1" });
+        nodes.set(nodeId, { kind: "trn", child, layer, t, r, hidden: attrs._hidden === "1" });
+      } else if (id === "LAYR" && contentLen >= 8) {
+        const [attrs] = readDict(bytes, dv, cStart + 4);
+        if (attrs._hidden === "1") hiddenLayers.add(dv.getInt32(cStart, true));
       } else if (id === "nGRP" && contentLen >= 12) {
         const nodeId = dv.getInt32(cStart, true);
         const [, afterAttrs] = readDict(bytes, dv, cStart + 4);
@@ -213,7 +218,8 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
     return [p & 255, (p >>> 8) & 255, (p >>> 16) & 255];
   };
 
-  if (opts.modelIndex !== undefined || (models.length === 1 && !nodes.has(0))) {
+  // Without a scene graph several models are animation frames, so show the first.
+  if (opts.modelIndex !== undefined || !nodes.has(0)) {
     const idx = opts.modelIndex ?? 0;
     const m = models[idx];
     if (!m) throw new RangeError(`.vox modelIndex ${idx} out of range (found ${models.length})`);
@@ -236,7 +242,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
     const node = nodes.get(nodeId);
     if (!node) return;
     if (node.kind === "trn") {
-      if (node.hidden) return;
+      if (node.hidden || hiddenLayers.has(node.layer)) return;
       const rt = applyRot(curR, node.t);
       visit(node.child, mulRot(curR, node.r), [curT[0] + rt[0], curT[1] + rt[1], curT[2] + rt[2]], depth + 1);
     } else if (node.kind === "grp") {
@@ -245,14 +251,16 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
       const mid = node.modelIds[0];
       const m = models[mid];
       if (!m) return;
-      const hx = Math.floor(m.size[0] / 2);
-      const hy = Math.floor(m.size[1] / 2);
-      const hz = Math.floor(m.size[2] / 2);
+      // Turn voxel centres about the model's centre: turning their corners shifts a flipped
+      // even-sized axis by one.
+      const hx = m.size[0] / 2 - 0.5;
+      const hy = m.size[1] / 2 - 0.5;
+      const hz = m.size[2] / 2 - 0.5;
       for (let i = 0; i + 3 < m.voxels.length; i += 4) {
         const rv = applyRot(curR, [m.voxels[i] - hx, m.voxels[i + 1] - hy, m.voxels[i + 2] - hz]);
-        const wx = Math.round(curT[0] + rv[0]);
-        const wy = Math.round(curT[1] + rv[1]);
-        const wz = Math.round(curT[2] + rv[2]);
+        const wx = Math.floor(curT[0] + rv[0]);
+        const wy = Math.floor(curT[1] + rv[1]);
+        const wz = Math.floor(curT[2] + rv[2]);
         placed.push({ x: wx, y: wy, z: wz, ci: m.voxels[i + 3] });
         if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
         if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;

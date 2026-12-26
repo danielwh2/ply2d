@@ -161,13 +161,16 @@ export function resolveShadow(shadow: ShadowProp | undefined, bgPacked: number, 
   };
 }
 
-function fitSize(vol: Volume | null | undefined, requested?: SizeProp): [number, number] {
+function fitSize(vol: Volume | null | undefined, requested: SizeProp | undefined, squash: number, spacing: number): [number, number] {
   if (typeof requested === "number") return [Math.max(8, Math.round(requested)), Math.max(8, Math.round(requested))];
   if (Array.isArray(requested)) return [Math.max(8, Math.round(requested[0])), Math.max(8, Math.round(requested[1]))];
   if (!vol) return [64, 64];
   const diag = Math.ceil(Math.hypot(vol.w, vol.l)) + 14;
   const h = Math.ceil(diag * 0.78 + vol.h * 1.15) + 12;
-  const s = Math.max(32, diag, h);
+  // Tall, widely spaced or straight-down stacks need more: the base sits 30% of the height below
+  // the middle, which leaves 70% above it.
+  const reach = (Math.hypot(vol.w, vol.l) * 0.5 + 1) * squash + vol.h * spacing * 0.7;
+  const s = Math.max(32, diag, h, 2 * Math.ceil(reach + 3));
   return [s, s];
 }
 
@@ -188,7 +191,8 @@ function prefersReducedMotion(): boolean {
 export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStackOptions = {}): SpriteStackController {
   let opts: SpriteStackOptions = { ...initial };
   let volume: Volume | null = initial.volume ?? null;
-  let [aw, ah] = fitSize(volume, opts.size);
+  const fit = () => fitSize(volume, opts.size, opts.squash ?? 0.68, opts.spacing ?? 1.0);
+  let [aw, ah] = fit();
   let scale = Math.max(1, Math.round(opts.scale ?? 4));
   let stage = createStage(aw, ah);
 
@@ -197,7 +201,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   let offImg: ImageData | null = null;
 
   const ensureBuffers = () => {
-    const [nw, nh] = fitSize(volume, opts.size);
+    const [nw, nh] = fit();
     scale = Math.max(1, Math.round(opts.scale ?? 4));
     if (nw !== aw || nh !== ah) {
       aw = nw; ah = nh;
@@ -232,6 +236,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   let dragging = false;
   let pointerId = -1;
   let lastClientX = 0, lastClientY = 0;
+  let lastMoveMs = 0;
   let dragDist = 0;
   let inView = true;
   let destroyed = false;
@@ -284,10 +289,10 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const reduced = isReduced();
     const spin = !reduced && Math.abs(resolveAutoSpin(opts.autoSpin)) > 1e-4;
     const moving = Math.abs(yawVel) > 1e-3 || Math.abs(spreadOffset) > 1e-3 || Math.abs(spreadVel) > 1e-3;
-    const tilting = hovering && !reduced && (ix.tilt || ix.light);
+    const tilting = hovering && ((ix.tilt && !reduced) || ix.light);
     const settlingTilt = Math.abs(tiltPitch) > 1e-4 || Math.abs(tiltRoll) > 1e-4;
     const baseLight = opts.lightDir ?? DEFAULT_LIGHT;
-    const settlingLight = Math.abs(baseLight[0] - lightDir[0]) > 1e-3 || Math.abs(baseLight[1] - lightDir[1]) > 1e-3;
+    const settlingLight = Math.abs(baseLight[0] - lightDir[0]) > 1e-3 || Math.abs(baseLight[1] - lightDir[1]) > 1e-3 || Math.abs(baseLight[2] - lightDir[2]) > 1e-3;
     return dirty || dragging || spin || moving || tilting || settlingTilt || settlingLight;
   };
 
@@ -337,7 +342,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const baseLight = opts.lightDir ?? DEFAULT_LIGHT;
     const targetLx = (hovering && ix.light) ? -hoverX * 0.85 : baseLight[0];
     const targetLy = (hovering && ix.light) ? -hoverY * 0.85 : baseLight[1];
-    if (Math.abs(targetLx - lightDir[0]) > 1e-3 || Math.abs(targetLy - lightDir[1]) > 1e-3) {
+    if (Math.abs(targetLx - lightDir[0]) > 1e-3 || Math.abs(targetLy - lightDir[1]) > 1e-3 || Math.abs(baseLight[2] - lightDir[2]) > 1e-3) {
       lightDir = [lightDir[0] + (targetLx - lightDir[0]) * k, lightDir[1] + (targetLy - lightDir[1]) * k, baseLight[2]];
       changed = true;
     }
@@ -412,6 +417,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       const dYaw = dx * 0.012;
       yaw = wrapAngle(yaw + dYaw);
       yawVel = clamp(dYaw * 48, -12, 12);
+      lastMoveMs = e.timeStamp;
       pitch = clamp(pitch + dy * 0.006, -0.55, 0.55);
       dirty = true;
     }
@@ -423,6 +429,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const isClickRelease = e.type === "pointerup" && e.button === 0;
     if (dragging && e.pointerId === pointerId) {
       dragging = false;
+      // Held still before letting go: there is no motion left to fling with.
+      if (e.timeStamp - lastMoveMs > 100) yawVel = 0;
       canvas.releasePointerCapture?.(pointerId);
       syncDataAttrs();
       if (isClickRelease && dragDist < 5 && ix.shatter && !isReduced()) spreadVel = 14;
@@ -440,12 +448,12 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
 
   const onKeyDown = (e: KeyboardEvent) => {
     const ix = resolveInteraction(opts.interactive);
-    if (!ix.keyboard) return;
+    if (!ix.keyboard || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "ArrowLeft") { yaw = wrapAngle(yaw - 0.25); dirty = true; e.preventDefault(); }
     else if (e.key === "ArrowRight") { yaw = wrapAngle(yaw + 0.25); dirty = true; e.preventDefault(); }
     else if (e.key === "ArrowUp") { pitch = clamp(pitch - 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
     else if (e.key === "ArrowDown") { pitch = clamp(pitch + 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
-    else if ((e.key === "r" || e.key === "R") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    else if (e.key === "r" || e.key === "R") {
       yaw = initial.yaw ?? 0.55;
       pitch = initial.pitch ?? 0;
       roll = initial.roll ?? 0;
@@ -467,14 +475,23 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   canvas.addEventListener("keydown", onKeyDown);
 
   let io: IntersectionObserver | null = null;
-  if ((opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function") {
-    io = new globalThis.IntersectionObserver((entries) => {
-      inView = entries.some((en) => en.isIntersecting);
-      if (inView) schedule();
-    });
-    io.observe(canvas);
-  }
+  const syncObserver = () => {
+    const wanted = (opts.pauseOffscreen ?? true) && typeof globalThis.IntersectionObserver === "function";
+    if (wanted && !io) {
+      io = new globalThis.IntersectionObserver((entries) => {
+        // Entries queue up oldest first, so only the last one says where the canvas is now.
+        inView = entries[entries.length - 1]?.isIntersecting ?? inView;
+        if (inView) schedule();
+      });
+      io.observe(canvas);
+    } else if (!wanted && io) {
+      io.disconnect();
+      io = null;
+      inView = true;
+    }
+  };
 
+  syncObserver();
   syncDataAttrs();
   render();
   schedule();
@@ -504,6 +521,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       if (next.pitch !== undefined) { pitch = next.pitch; emittedPitch = pitch; }
       if (next.roll !== undefined) { roll = next.roll; emittedRoll = roll; }
       if (next.lightDir) lightDir = [...next.lightDir];
+      syncObserver();
       syncDataAttrs();
       dirty = true;
       render();

@@ -128,11 +128,14 @@ export async function loadVolume(source: VolumeSource, opts: LoadVolumeOptions =
       const manifest = JSON.parse(new TextDecoder().decode(bytes)) as SpriteStackManifest;
       if (!manifest.files?.slices) throw new Error("Manifest is missing `files.slices`");
       const hasOrigin = !!hintUrl && /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(hintUrl);
-      const base = hintUrl ? new URL(hintUrl, "http://ply2d.invalid/") : null;
+      // A relative manifest URL stays relative, so `fetch` resolves both against the same page.
+      const dir = (hintUrl ?? "").split(/[?#]/)[0].replace(/[^/]*$/, "");
       const rel = (p: string) => {
-        if (!base) return p;
-        const resolved = new URL(p, base).toString();
-        return hasOrigin ? resolved : resolved.replace(/^http:\/\/ply2d\.invalid/, "");
+        if (!hintUrl) return p;
+        if (hasOrigin) return new URL(p, hintUrl).toString();
+        const host = /^\/\/[^/]+/.exec(hintUrl)?.[0];
+        if (host && /^\/(?!\/)/.test(p)) return host + p;
+        return /^([a-zA-Z][a-zA-Z\d+\-.]*:|\/)/.test(p) ? p : dir + p;
       };
       const sImg = await resolveImage(rel(manifest.files.slices), opts.signal);
       const [nImg, mImg, eImg] = await Promise.all([
@@ -141,9 +144,11 @@ export async function loadVolume(source: VolumeSource, opts: LoadVolumeOptions =
         manifest.files.emissive ? resolveImage(rel(manifest.files.emissive), opts.signal) : Promise.resolve(null),
       ]);
       const [w, l, h] = manifest.size;
-      return decodeStripVolume(sImg, { name: manifest.name, w, l, h, pivot: manifest.pivot, offset: manifest.offset }, {
+      const vol = decodeStripVolume(sImg, { name: opts.name ?? manifest.name, w, l, h, pivot: manifest.pivot, offset: manifest.offset }, {
         normals: nImg, materials: mImg, emissive: eImg,
       });
+      if (!nImg && opts.normals) computeNormals(vol);
+      return vol;
     }
     case "strip": {
       const img = await decodePng(bytes);

@@ -36,6 +36,7 @@ var smootherstep = (x) => {
 };
 var packRgba = (r, g, b, a = 255) => ((a & 255) << 24 | (b & 255) << 16 | (g & 255) << 8 | r & 255) >>> 0;
 function wrapAngle(a) {
+  if (!(Math.abs(a) < 1e4)) a %= Math.PI * 2;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
@@ -116,7 +117,7 @@ function createStage(aw, ah) {
   }
   const n = aw * ah;
   const buf32 = new Uint32Array(n);
-  const zBuf = new Float32Array(n);
+  const zBuf = new Float32Array(n).fill(-1e9);
   const idBuf = new Uint16Array(n);
   const shBuf = new Uint8Array(n);
   const emiBuf = new Uint8Array(n);
@@ -180,8 +181,8 @@ function createStage(aw, ah) {
       stage._dirtyAll = false;
     },
     setPixel(x, y, col, depth, rawId = 0, emissive = 0) {
-      const ix = x | 0, iy = y | 0;
-      if (ix < 0 || ix >= aw || iy < 0 || iy >= ah) return false;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      if (!(ix >= 0 && ix < aw && iy >= 0 && iy < ah)) return false;
       const i = iy * aw + ix;
       if (!(depth > zBuf[i])) return false;
       zBuf[i] = depth;
@@ -854,14 +855,15 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
     swayPow = 1.85
   } = inst;
   const { originX, originY, squash = 0.68, lift = 1, light, shadeFn = defaultShadeVoxel, planeHysteresis = 0 } = ctx;
-  const isSpread = sliceSpread > 1.05;
+  const isSpread = sliceSpread > 1.05 || sliceSpread < 0.95;
   const hasSway = Math.abs(swayX) > 0.02 || Math.abs(swayY) > 0.02;
   const detXY = M[0] * (M[4] * squash - M[7] * lift) - M[1] * (M[3] * squash - M[6] * lift);
   const detXZ = M[0] * (M[5] * squash - M[8] * lift) - M[2] * (M[3] * squash - M[6] * lift);
   const detYZ = M[1] * (M[5] * squash - M[8] * lift) - M[2] * (M[4] * squash - M[7] * lift);
   const aXY = Math.abs(detXY), aXZ = Math.abs(detXZ), aYZ = Math.abs(detYZ);
   const preferXY = planeHysteresis > 0 && aXY >= planeHysteresis;
-  if (isSpread || hasSway || preferXY || aXY >= aXZ && aXY >= aYZ && aXY >= 0.16) {
+  const forceXY = (isSpread || hasSway || preferXY) && aXY >= 0.08;
+  if (forceXY || aXY >= aXZ && aXY >= aYZ && aXY >= 0.16) {
     const zStep = !isSpread && (preferXY || Math.abs(M[2]) > 0.3 || Math.abs(M[5] * squash - M[8] * lift) > 0.94) ? 0.5 : 1;
     rasterSlicePlane(
       stage,
@@ -996,7 +998,7 @@ function drawProjectedShadow(stage, instances, {
         wx += swayX * kSw;
         wy += swayY * kSw;
       }
-      if (sliceSpread > 1.01) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
+      if (sliceSpread > 1.01 || sliceSpread < 0.95) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
       wz = Math.max(0, wz);
       const sxp = Math.round(originX + wx + wz * shiftX);
       const syp = Math.round(originY + (wy + wz * shiftY) * squash);
@@ -1165,15 +1167,17 @@ function createTurntableCache(renderFn, { steps = 72, size = 128, anchorX = size
     }
   };
 }
-function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = {}) {
+function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false, partId = 0 } = {}) {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
+  const rawId = partId << 7;
+  const overwrite = ignoreZ && rawId !== 0;
   const cx = Math.round(x), cy = Math.round(y);
   const bx0 = cx + sp.minDx, by0 = cy + sp.minDy, bx1 = cx + sp.maxDx, by1 = cy + sp.maxDy;
   if (sp.runCount === 0 || !(bx1 >= 0 && by1 >= 0 && bx0 < aw && by0 < ah)) return;
   const { runCount, runs, px, dz } = sp;
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
-  if (inside && ignoreZ) {
+  if (inside && ignoreZ && !overwrite) {
     for (let r = 0; r < runCount; r++) {
       const ro = r * 3;
       const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
@@ -1189,10 +1193,10 @@ function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = 
       for (let k = 0; k < len; k++) {
         const d = baseDepth + dz[off + k];
         const di = dst + k;
-        if (d > zBuf[di]) {
+        if (overwrite || d > zBuf[di]) {
           zBuf[di] = d;
           buf32[di] = px[off + k];
-          idBuf[di] = 0;
+          idBuf[di] = rawId;
           emiBuf[di] = 0;
         }
       }
@@ -1207,16 +1211,16 @@ function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = 
         const k0 = xs < 0 ? -xs : 0;
         const k1 = xs + len > aw ? aw - xs : len;
         const row = py * aw + xs;
-        if (ignoreZ) {
+        if (ignoreZ && !overwrite) {
           for (let k = k0; k < k1; k++) buf32[row + k] = px[off + k];
         } else {
           for (let k = k0; k < k1; k++) {
             const d = baseDepth + dz[off + k];
             const di = row + k;
-            if (d > zBuf[di]) {
+            if (overwrite || d > zBuf[di]) {
               zBuf[di] = d;
               buf32[di] = px[off + k];
-              idBuf[di] = 0;
+              idBuf[di] = rawId;
               emiBuf[di] = 0;
             }
           }
@@ -1225,7 +1229,7 @@ function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = 
       off += len;
     }
   }
-  if (!ignoreZ && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+  if ((!ignoreZ || overwrite) && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
 }
 
 // src/rig.ts
@@ -1277,6 +1281,9 @@ function composeHierarchy(parts, stateByName = {}, center = [0, 0, 0], explode =
   for (const p of parts) solve(p);
   return resolved;
 }
+function pitchInPlane(a, b, cy, sy) {
+  return Math.atan2(b[2] - a[2], (b[0] - a[0]) * cy + (b[1] - a[1]) * sy);
+}
 function solveLimbIK2(hip, foot, L1, L2, { nomYaw = null, maxYawDelta = 0.58, coxaLen = 0, kneeUp = true } = {}) {
   const dx = foot[0] - hip[0], dy = foot[1] - hip[1], dz = foot[2] - hip[2];
   let yaw = Math.atan2(dy, dx);
@@ -1304,13 +1311,12 @@ function solveLimbIK2(hip, foot, L1, L2, { nomYaw = null, maxYawDelta = 0.58, co
     femY + sy * L1 * Math.cos(femurPitch),
     femZ + L1 * Math.sin(femurPitch)
   ];
-  const kHoriz = Math.max(0.5, Math.hypot(foot[0] - knee[0], foot[1] - knee[1]));
-  const tibiaPitch = Math.atan2(foot[2] - knee[2], kHoriz);
   const ankle = [
     femX + cy * dist * Math.cos(phi),
     femY + sy * dist * Math.cos(phi),
     femZ + dist * Math.sin(phi)
   ];
+  const tibiaPitch = pitchInPlane(knee, ankle, cy, sy);
   return {
     yaw,
     femurPitch,
@@ -1340,7 +1346,9 @@ function solveLimbIK3(hip, foot, L1, L2, L3, { nomYaw = null, maxYawDelta = 0.24
   const tarsusPitch = mix(tarsusPitchNear, tarsusPitchFar, clamp((reachRatio - 0.65) / 0.3, 0, 1));
   const ar = Math.max(1, horiz - L3 * Math.cos(tarsusPitch));
   const az = dz - L3 * Math.sin(tarsusPitch);
-  const dist = clamp(Math.hypot(ar, az), Math.max(1, Math.abs(L1 - L2) + 0.4), L1 + L2 - 0.5);
+  const rawAnkleDist = Math.hypot(ar, az);
+  const dist = clamp(rawAnkleDist, Math.max(1, Math.abs(L1 - L2) + 0.4), L1 + L2 - 0.5);
+  if (dist !== rawAnkleDist) clamped = true;
   const phi = Math.atan2(az, ar);
   const cosA = clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
   const femurPitch = phi + Math.acos(cosA);
@@ -1349,14 +1357,25 @@ function solveLimbIK3(hip, foot, L1, L2, L3, { nomYaw = null, maxYawDelta = 0.24
     hip[1] + sy * L1 * Math.cos(femurPitch),
     hip[2] + L1 * Math.sin(femurPitch)
   ];
-  const ankle = [hip[0] + cy * ar, hip[1] + sy * ar, hip[2] + az];
-  const tibiaPitch = Math.atan2(ankle[2] - knee[2], Math.max(0.5, Math.hypot(ankle[0] - knee[0], ankle[1] - knee[1])));
+  const ankle = [
+    hip[0] + cy * dist * Math.cos(phi),
+    hip[1] + sy * dist * Math.cos(phi),
+    hip[2] + dist * Math.sin(phi)
+  ];
+  const tibiaPitch = pitchInPlane(knee, ankle, cy, sy);
   return { yaw, femurPitch, tibiaPitch, tarsusPitch, knee, ankle, reachRatio, clamped };
 }
 function smoothSwingArc(u) {
   if (u < 0.32) return smootherstep(u / 0.32);
   if (u > 0.68) return 1 - smootherstep((u - 0.68) / 0.32);
   return 1;
+}
+function alternatingGroups(legs) {
+  const groups = [[], []];
+  for (const side of [0, 1]) {
+    legs.map((leg, li) => ({ li, x: leg.stanceLocal[0], y: leg.stanceLocal[1] })).filter((leg) => (leg.x < 0 ? 0 : 1) === side).sort((a, b) => a.y - b.y).forEach((leg, rank) => groups[(rank + side) % 2].push(leg.li));
+  }
+  return groups.filter((g) => g.length > 0);
 }
 function createGaitController(legs, {
   groups = null,
@@ -1370,7 +1389,7 @@ function createGaitController(legs, {
   swingCurve = "smooth"
 } = {}) {
   const n = legs.length;
-  const gaitGroups = groups || (n === 8 ? [[4, 1, 6, 3], [0, 5, 2, 7]] : n === 4 ? [[0, 3], [1, 2]] : [[0], [1]]);
+  const gaitGroups = groups || (n === 8 ? [[4, 1, 6, 3], [0, 5, 2, 7]] : n === 4 ? [[0, 3], [1, 2]] : n === 2 ? [[0], [1]] : alternatingGroups(legs));
   const fx = new Float64Array(n), fy = new Float64Array(n), fz = new Float64Array(n);
   const active = new Uint8Array(n);
   const startT = new Float64Array(n);
@@ -1387,6 +1406,7 @@ function createGaitController(legs, {
     return [bx + c * lx - s * ly, by + s * lx + c * ly];
   }
   function reset(bx, by, turn, stanceScale = 1) {
+    lastGroup = gaitGroups.length - 1;
     active.fill(0);
     queuedT.fill(-1e9);
     stepEvents.length = 0;
@@ -1427,7 +1447,7 @@ function createGaitController(legs, {
       }
     }
     const anyBusy = gaitGroups.some((g) => g.some((li) => active[li] || queuedT[li] > -1e8));
-    if (walkMode === 1 && !anyBusy) {
+    if (walkMode === 1 && !anyBusy && n > 0) {
       const nextG = (lastGroup + 1) % gaitGroups.length;
       const errOf = (grp) => {
         let m = 0;
@@ -1610,6 +1630,7 @@ function stepRotorcraftCoupled(state, target, dt, {
   maxPitch = 0.28,
   maxRoll = 0.38
 } = {}) {
+  if (!(dt > 0)) return state;
   const prevVx = state.vx, prevVy = state.vy;
   [state.x, state.vx] = dampedSpring(state.x, state.vx, target.x, dt, posFreq, posZeta);
   [state.y, state.vy] = dampedSpring(state.y, state.vy, target.y, dt, posFreq, posZeta);
@@ -1738,7 +1759,7 @@ function blitVfxFrame(stage, sheet, frameIdx, cx, cy, depth, { scale = 1, flipX 
   const { fw, fh, ax, ay } = sheet;
   const outW = Math.max(1, Math.round(fw * scale));
   const outH = Math.max(1, Math.round(fh * scale));
-  const x0 = Math.round(cx - ax * scale);
+  const x0 = Math.round(cx - (flipX ? fw - 1 - ax : ax) * scale);
   const y0 = Math.round(cy - ay * scale);
   if (!(x0 + outW > 0 && y0 + outH > 0 && x0 < aw && y0 < ah)) return;
   const invS = 1 / scale;

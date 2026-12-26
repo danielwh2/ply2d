@@ -67,6 +67,8 @@ export function parseColor(input: ColorInput): number {
 }
 
 export function wrapAngle(a: number): number {
+  // Stepping by 2π takes forever on a huge angle and never ends on an infinite one.
+  if (!(Math.abs(a) < 1e4)) a %= Math.PI * 2;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;

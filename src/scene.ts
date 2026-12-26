@@ -57,12 +57,19 @@ export function createCamera({
   followZeta = 0.92,
   bounds = null,
 }: CameraOptions = {}): Camera2D {
-  const elev = Math.asin(clamp(squash, 0.2, 1.0));
-  const sinE = Math.sin(elev);
-  const cosE = Math.cos(elev);
+  let curSquash = squash;
+  const elevation = () => Math.asin(clamp(curSquash, 0.2, 1.0));
 
   const cam: Camera2D = {
-    x, y, vx: 0, vy: 0, squash, lift, sinE, cosE, bounds,
+    x, y, vx: 0, vy: 0, lift, bounds,
+    sinE: Math.sin(elevation()),
+    cosE: Math.cos(elevation()),
+    get squash() { return curSquash; },
+    set squash(v) {
+      curSquash = v;
+      cam.sinE = Math.sin(elevation());
+      cam.cosE = Math.cos(elevation());
+    },
     quantizedOrigin(aw, ah, scale) {
       const sy = cam.y * cam.squash;
       const ix = Math.floor(cam.x);
@@ -93,8 +100,10 @@ export function createCamera({
       [cam.x, cam.vx] = dampedSpring(cam.x, cam.vx, targetX, dt, followFreq, followZeta);
       [cam.y, cam.vy] = dampedSpring(cam.y, cam.vy, targetY, dt, followFreq, followZeta);
       if (cam.bounds) {
-        cam.x = clamp(cam.x, cam.bounds.minX, cam.bounds.maxX);
-        cam.y = clamp(cam.y, cam.bounds.minY, cam.bounds.maxY);
+        const bx = clamp(cam.x, cam.bounds.minX, cam.bounds.maxX);
+        const by = clamp(cam.y, cam.bounds.minY, cam.bounds.maxY);
+        if (bx !== cam.x) { cam.x = bx; cam.vx = 0; }
+        if (by !== cam.y) { cam.y = by; cam.vy = 0; }
       }
     },
     snap(targetX, targetY) {
@@ -232,14 +241,14 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         data: input.data ? { ...input.data } : {},
       };
       entities.set(entity.id, entity);
-      byPickId.set(pickId, entity);
+      if (!byPickId.has(pickId)) byPickId.set(pickId, entity);
       return entity;
     },
     remove(id) {
       const e = entities.get(id);
       if (!e) return false;
       entities.delete(id);
-      byPickId.delete(e.pickId);
+      if (byPickId.get(e.pickId) === e) byPickId.delete(e.pickId);
       return true;
     },
     get(id) { return entities.get(id); },
@@ -265,7 +274,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
 
       for (const e of entities.values()) {
         if (!e.visible) continue;
-        if (e.cache && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
+        if (e.cache && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && e.sliceSpread >= 0.95 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
           cachedList.push(e);
           continue;
         }
@@ -289,7 +298,9 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         originY: q.originY,
         squash: camera.squash,
         lift: camera.lift,
-        light: scene.light,
+        light: scene.light.sinE === camera.sinE && scene.light.cosE === camera.cosE
+          ? scene.light
+          : { ...scene.light, sinE: camera.sinE, cosE: camera.cosE },
         planeHysteresis: scene.planeHysteresis,
       };
       for (const item of liveList) {
@@ -311,7 +322,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
           const sp = e.cache.get(e.yaw);
           const sx = q.originX + e.x;
           const sy = q.originY + e.y * camera.squash - e.z * camera.lift;
-          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive });
+          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive, partId: byPickId.get(e.pickId) === e ? e.pickId : 0 });
         }
       }
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);
@@ -346,9 +357,10 @@ export function resolveOverlaps2D(
         const d2 = dx * dx + dy * dy;
         if (d2 >= minD * minD) continue;
         contacts++;
-        const d = Math.sqrt(d2) || 1e-4;
-        const push = (minD - d) / d;
-        const px = dx * push;
+        const d = Math.sqrt(d2);
+        // Bodies on the same point have no direction to part in, so part them along x.
+        const push = d > 0 ? (minD - d) / d : 0;
+        const px = d > 0 ? dx * push : minD;
         const py = (dy * push) / squash;
         if (a.fixed) {
           b.x += px; b.y += py;
@@ -385,13 +397,20 @@ export function createLoop(
   let lastMs = 0;
   let accum = 0;
   let elapsed = 0;
+  // Bumped by every stop(), so a frame can tell that a callback stopped (or restarted) the loop.
+  let run = 0;
 
   const advance = (frameDt: number) => {
     accum += clamp(frameDt, 0, maxFrameDt);
+    const current = run;
     while (accum >= fixedDt - 1e-9) {
       elapsed += fixedDt;
-      onTick(fixedDt, elapsed);
       accum -= fixedDt;
+      onTick(fixedDt, elapsed);
+      if (run !== current) {
+        accum = Math.max(0, accum) % fixedDt;
+        break;
+      }
     }
     onRender(clamp(accum / fixedDt, 0, 1), elapsed);
   };
@@ -400,7 +419,9 @@ export function createLoop(
     if (!running) return;
     const dt = lastMs === 0 ? fixedDt : (nowMs - lastMs) / 1000;
     lastMs = nowMs;
+    const current = run;
     advance(dt);
+    if (run !== current) return;
     rafId = globalThis.requestAnimationFrame(frame);
   };
 
@@ -415,6 +436,7 @@ export function createLoop(
     stop() {
       if (!running) return;
       running = false;
+      run++;
       if (typeof globalThis.cancelAnimationFrame === "function") {
         globalThis.cancelAnimationFrame(rafId);
       }

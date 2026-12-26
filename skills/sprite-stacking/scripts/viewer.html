@@ -2309,6 +2309,7 @@ stage.addEventListener("pointermove", (e) => {
   state.dirty = true;
 });
 stage.addEventListener("pointerup", () => { drag = null; });
+stage.addEventListener("pointercancel", () => { drag = null; });
 
 function syncPlayUI() {
   const isPlay = state.mode === "play";

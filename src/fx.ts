@@ -49,7 +49,7 @@ export function blitVfxFrame(
   const { fw, fh, ax, ay } = sheet;
   const outW = Math.max(1, Math.round(fw * scale));
   const outH = Math.max(1, Math.round(fh * scale));
-  const x0 = Math.round(cx - ax * scale);
+  const x0 = Math.round(cx - (flipX ? fw - 1 - ax : ax) * scale);
   const y0 = Math.round(cy - ay * scale);
   if (!(x0 + outW > 0 && y0 + outH > 0 && x0 < aw && y0 < ah)) return;
   const invS = 1.0 / scale;
@@ -127,7 +127,7 @@ export function splatFxDiscZ(
   const y1 = Math.min(ah - 1, Math.ceil(cy + rad));
   if (x0 > x1 || y0 > y1) return;
   const invR2 = 1 / (rad * rad);
-  const { idBuf, zBuf } = stage;
+  const { zBuf } = stage;
 
   for (let py = y0; py <= y1; py++) {
     const dy = py + 0.5 - cy;
@@ -140,7 +140,7 @@ export function splatFxDiscZ(
       const i = row + px;
       const front = Math.sqrt(1 - d2);
       const pd = zDepth + front * rad * bulge;
-      if (idBuf[i] > 0 && pd < zBuf[i]) continue;
+      if (pd < zBuf[i]) continue;
       const v = clamp(Math.round(intensity * (0.28 + 0.72 * front)), 1, 255);
       const curK = fx.kind[i];
       const curV = fx.val[i];
@@ -166,7 +166,7 @@ export function compositeFxZ(
   { outlineCol = packRgba(20, 22, 28), outline = true }: { outlineCol?: number; outline?: boolean } = {},
 ): void {
   const { aw, ah, kind, val, z } = fx;
-  const { buf32, idBuf, zBuf } = stage;
+  const { buf32, zBuf } = stage;
   let dMinX = aw, dMinY = ah, dMaxX = -1, dMaxY = -1;
 
   for (let y = 0; y < ah; y++) {
@@ -184,12 +184,12 @@ export function compositeFxZ(
         if (y < dMinY) dMinY = y;
         if (y > dMaxY) dMaxY = y;
       } else if (outline) {
-        let ni = -1;
-        if (x > 0 && kind[i - 1] > 0) ni = i - 1;
-        else if (x + 1 < aw && kind[i + 1] > 0) ni = i + 1;
-        else if (y > 0 && kind[i - aw] > 0) ni = i - aw;
-        else if (y + 1 < ah && kind[i + aw] > 0) ni = i + aw;
-        if (ni >= 0 && !(idBuf[i] > 0 && z[ni] < zBuf[i])) {
+        let nz = -Infinity;
+        if (x > 0 && kind[i - 1] > 0) nz = z[i - 1];
+        if (x + 1 < aw && kind[i + 1] > 0) nz = Math.max(nz, z[i + 1]);
+        if (y > 0 && kind[i - aw] > 0) nz = Math.max(nz, z[i - aw]);
+        if (y + 1 < ah && kind[i + aw] > 0) nz = Math.max(nz, z[i + aw]);
+        if (nz > -Infinity && nz >= zBuf[i]) {
           buf32[i] = outlineCol >>> 0;
           if (x < dMinX) dMinX = x;
           if (x > dMaxX) dMaxX = x;
@@ -226,7 +226,7 @@ export function drawDepthWire(
   } = {},
 ): void {
   if (points.length < 2) return;
-  const { aw, ah, idBuf, zBuf } = stage;
+  const { aw, ah, zBuf } = stage;
   const runs: Array<Array<[number, number]>> = [];
   let cur: Array<[number, number]> = [];
   const nSub = Math.max(1, Math.floor(substeps));
@@ -242,7 +242,7 @@ export function drawDepthWire(
       let vis = true;
       if (ix >= 0 && ix < aw && iy >= 0 && iy < ah) {
         const wi = iy * aw + ix;
-        if (idBuf[wi] > 0 && pr.depth < zBuf[wi]) vis = false;
+        if (pr.depth < zBuf[wi]) vis = false;
       }
       if (vis) {
         cur.push([pr.sx, pr.sy]);

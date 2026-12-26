@@ -38,7 +38,7 @@ Options:
   -h, --help            Show this help message
 `;
 
-const BOOL_FLAGS = new Set(["fill", "help", "version"]);
+const BOOL_FLAGS = new Set(["fill", "normals", "help", "version"]);
 
 function readVersion(): string {
   const pkgPath = new URL("../package.json", import.meta.url);
@@ -59,7 +59,16 @@ function parseArgs(argv: string[]): { positional: string[]; flags: Record<string
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+    let a = argv[i];
+    const eq = a.startsWith("--") ? a.indexOf("=") : -1;
+    if (eq > 0) {
+      const value = a.slice(eq + 1);
+      a = a.slice(0, eq);
+      const on = !/^(false|0|no|off)$/i.test(value);
+      if (a.startsWith("--no-")) flags[a.slice(5)] = !on;
+      else flags[a.slice(2)] = BOOL_FLAGS.has(a.slice(2)) ? on : value;
+      continue;
+    }
     if (a === "-o" || a === "--out") flags.out = argv[++i] ?? "";
     else if (a.startsWith("--no-")) flags[a.slice(5)] = false;
     else if (a.startsWith("--")) {
@@ -80,7 +89,7 @@ async function readPngFile(filePath: string): Promise<RgbaImage> {
 
 async function readInputVolume(filePath: string, flags: Record<string, string | boolean>): Promise<Volume> {
   const ext = path.extname(filePath).toLowerCase();
-  const baseName = typeof flags.name === "string" ? flags.name : path.basename(filePath, ext).replace(/\.stack$/i, "");
+  const baseName = typeof flags.name === "string" && flags.name ? flags.name : path.basename(filePath, path.extname(filePath)).replace(/\.stack$/i, "");
   const bytes = new Uint8Array(fs.readFileSync(filePath));
   const resolution = parseIntFlag(flags.resolution, "resolution", 32, 2, 256);
   const colors = parseIntFlag(flags.colors, "colors", 32, 0, 255);

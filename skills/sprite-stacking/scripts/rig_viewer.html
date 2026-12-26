@@ -648,7 +648,7 @@ function render(nowSec) {
     const detXZ = M[0] * (M[5] * squash - M[8] * lift) - M[2] * (M[3] * squash - M[6] * lift);
     const detYZ = M[1] * (M[5] * squash - M[8] * lift) - M[2] * (M[4] * squash - M[7] * lift);
 
-    const useXY = isSpread || (Math.abs(detXY) >= Math.abs(detXZ) && Math.abs(detXY) >= Math.abs(detYZ) && Math.abs(detXY) >= 0.16);
+    const useXY = (isSpread && Math.abs(detXY) >= 0.08) || (Math.abs(detXY) >= Math.abs(detXZ) && Math.abs(detXY) >= Math.abs(detYZ) && Math.abs(detXY) >= 0.16);
     const useXZ = !useXY && Math.abs(detXZ) >= Math.abs(detYZ) && Math.abs(detXZ) >= 0.16;
     const useYZ = !useXY && !useXZ && Math.abs(detYZ) >= 0.16;
 
@@ -877,6 +877,7 @@ stageEl.addEventListener("pointermove", (e) => {
   els.pitch.value = Math.round(state.pitch); els.pitchOut.textContent = `${Math.round(state.pitch)}°`;
 });
 stageEl.addEventListener("pointerup", () => { drag = null; });
+stageEl.addEventListener("pointercancel", () => { drag = null; });
 stageEl.addEventListener("wheel", (e) => {
   e.preventDefault();
   state.scale = clamp(state.scale + (e.deltaY < 0 ? 1 : -1), 1, 8);

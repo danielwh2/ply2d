@@ -12,6 +12,7 @@ import argparse
 import base64
 import json
 import math
+import os
 from pathlib import Path
 
 import numpy as np
@@ -1350,7 +1351,7 @@ def _render_rig_frame(
         det_xz = M[0, 0] * (M[1, 2] * squash - M[2, 2] * lift) - M[0, 2] * (M[1, 0] * squash - M[2, 0] * lift)
         det_yz = M[0, 1] * (M[1, 2] * squash - M[2, 2] * lift) - M[0, 2] * (M[1, 1] * squash - M[2, 1] * lift)
 
-        use_xy = slice_spread > 1.05 or (abs(det_xy) >= abs(det_xz) and abs(det_xy) >= abs(det_yz) and abs(det_xy) >= 0.14)
+        use_xy = (slice_spread > 1.05 and abs(det_xy) >= 0.10) or (abs(det_xy) >= abs(det_xz) and abs(det_xy) >= abs(det_yz) and abs(det_xy) >= 0.14)
         use_xz = (not use_xy) and abs(det_xz) >= abs(det_yz) and abs(det_xz) >= 0.14
         use_yz = (not use_xy) and (not use_xz) and abs(det_yz) >= 0.14
 
@@ -1693,22 +1694,24 @@ def pack_rig_atlas(rig_path: Path, out_dir: Path | None = None) -> dict:
         part_rows[p["name"]] = {"y": y, "w": w, "l": l, "h": h}
         y += l
 
+    # Names in rig.json are relative to rig.json, like every other file in it.
+    rel = "" if dst_dir.resolve() == rig_dir.resolve() else Path(os.path.relpath(dst_dir, rig_dir)).as_posix() + "/"
     atlas_meta: dict = {
         "width": int(max_w),
         "height": int(total_h),
-        "slices": "atlas_slices.png",
+        "slices": f"{rel}atlas_slices.png",
         "parts": part_rows,
     }
     Image.fromarray(a_slices).save(dst_dir / "atlas_slices.png")
     if a_norm is not None:
         Image.fromarray(a_norm).save(dst_dir / "atlas_normals.png")
-        atlas_meta["normals"] = "atlas_normals.png"
+        atlas_meta["normals"] = f"{rel}atlas_normals.png"
     if a_emi is not None:
         Image.fromarray(a_emi).save(dst_dir / "atlas_emissive.png")
-        atlas_meta["emissive"] = "atlas_emissive.png"
+        atlas_meta["emissive"] = f"{rel}atlas_emissive.png"
     if a_mat is not None:
         Image.fromarray(a_mat).save(dst_dir / "atlas_materials.png")
-        atlas_meta["materials"] = "atlas_materials.png"
+        atlas_meta["materials"] = f"{rel}atlas_materials.png"
 
     rig["atlas"] = atlas_meta
     rig_path.write_text(json.dumps(rig, indent=2) + "\n", encoding="utf-8")
@@ -1794,7 +1797,7 @@ def build_rig_viewer(rig_path: Path, out_path: Path, title: str | None = None) -
     if marker not in html:
         raise RuntimeError(f"Template marker not found in {template_path}")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html.replace(marker, json.dumps(payload), 1), encoding="utf-8")
+    out_path.write_text(html.replace(marker, json.dumps(payload).replace("</", "<\\/"), 1), encoding="utf-8")
     return out_path
 
 

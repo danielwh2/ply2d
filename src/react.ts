@@ -29,7 +29,7 @@ import {
   type VolumeFormat,
   type VolumeSource,
 } from "./importers/load.js";
-import { clamp, mul3, mulVec3, packRgba, parseColor, rotZXY } from "./math.js";
+import { mul3, mulVec3, packRgba, parseColor, rotZXY } from "./math.js";
 import { applyOutlines, drawProjectedShadow, drawVolumeInverse, makeLight } from "./raster.js";
 import { composeHierarchy } from "./rig.js";
 import {
@@ -143,6 +143,8 @@ export function useSpriteVolume(
         options.frame,
         options.modelIndex,
         options.name,
+        options.mtl,
+        options.defaultColor,
         mapKey(options.normalsMap),
         mapKey(options.materialsMap),
         mapKey(options.emissiveMap),
@@ -464,6 +466,7 @@ export const SpriteRig = /* @__PURE__ */ forwardRef<HTMLCanvasElement, SpriteRig
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const propsRef = useRef(props);
     propsRef.current = props;
+    const overrideRef = useRef<SpriteRigFrameOverride | void>(undefined);
     const scratchRef = useRef<{
       aw: number;
       ah: number;
@@ -479,10 +482,12 @@ export const SpriteRig = /* @__PURE__ */ forwardRef<HTMLCanvasElement, SpriteRig
       else if (forwardedRef) forwardedRef.current = el;
     }, [forwardedRef]);
 
-    const drawOnce = useCallback((override?: SpriteRigFrameOverride | void) => {
+    const drawOnce = useCallback(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const cur = propsRef.current;
+      // The last onFrame pose stays on through re-renders and pauses.
+      const override = cur.onFrame ? overrideRef.current : undefined;
       const [aw, ah] = normalizeSize(cur.size ?? 96);
       const sc = Math.max(1, Math.round(cur.scale ?? 4));
       if (canvas.width !== aw * sc) canvas.width = aw * sc;
@@ -543,9 +548,12 @@ export const SpriteRig = /* @__PURE__ */ forwardRef<HTMLCanvasElement, SpriteRig
       const loop = createLoop(
         () => {},
         (_alpha, elapsed) => {
-          const dt = prevElapsed === null ? 1 / 60 : clamp(elapsed - prevElapsed, 0.001, 0.05);
+          // Screens faster than the 60 Hz step get frames in which no time has passed.
+          if (elapsed === prevElapsed) return;
+          const dt = elapsed - (prevElapsed ?? 0);
           prevElapsed = elapsed;
-          drawOnce(propsRef.current.onFrame?.(elapsed, dt));
+          overrideRef.current = propsRef.current.onFrame?.(elapsed, dt);
+          drawOnce();
         },
       );
       loop.start();
@@ -634,6 +642,8 @@ export const SpriteScene = /* @__PURE__ */ forwardRef<SpriteSceneHandle, SpriteS
     const sceneRef = useRef<Scene | null>(null);
     const loopRef = useRef<FixedLoop | null>(null);
     const renderRef = useRef<((alpha: number) => void) | null>(null);
+    /** Where the last frame put the art buffer, in canvas pixels. */
+    const originRef = useRef<[number, number]>([0, 0]);
     const pausedRef = useRef(paused);
     pausedRef.current = paused;
     const cbRef = useRef({ onReady, onTick, onRender, onPick });
@@ -668,15 +678,19 @@ export const SpriteScene = /* @__PURE__ */ forwardRef<SpriteSceneHandle, SpriteS
 
       const renderFrame = (alpha: number) => {
         const q = scene.render({ scale: sc });
+        const dx = Math.round(-pad * sc + q.offsetX);
+        const dy = Math.round(-pad * sc + q.offsetY);
+        originRef.current = [dx, dy];
         const dctx = canvas.getContext("2d");
         if (dctx && off && octx && img) {
           img.data.set(new Uint8ClampedArray(scene.stage.buf32.buffer, scene.stage.buf32.byteOffset, scene.stage.buf32.byteLength));
           octx.putImageData(img, 0, 0);
+          dctx.clearRect(0, 0, canvas.width, canvas.height);
           dctx.imageSmoothingEnabled = false;
           dctx.drawImage(
             off, 0, 0, scene.stage.aw, scene.stage.ah,
-            Math.round(-pad * sc + q.offsetX),
-            Math.round(-pad * sc + q.offsetY),
+            dx,
+            dy,
             scene.stage.aw * sc,
             scene.stage.ah * sc,
           );
@@ -734,8 +748,9 @@ export const SpriteScene = /* @__PURE__ */ forwardRef<SpriteSceneHandle, SpriteS
       if (!cbRef.current.onPick || !canvasRef.current || !sceneRef.current) return;
       const rect = canvasRef.current.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const ax = ((e.clientX - rect.left) / rect.width) * artWidth + 2;
-      const ay = ((e.clientY - rect.top) / rect.height) * artHeight + 2;
+      const sc = Math.max(1, Math.round(scale));
+      const ax = (((e.clientX - rect.left) / rect.width) * artWidth * sc - originRef.current[0]) / sc;
+      const ay = (((e.clientY - rect.top) / rect.height) * artHeight * sc - originRef.current[1]) / sc;
       cbRef.current.onPick(sceneRef.current.pick(ax, ay), e);
     };
 

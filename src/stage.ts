@@ -7,7 +7,7 @@ export function createStage(aw: number, ah: number): Stage {
   }
   const n = aw * ah;
   const buf32 = new Uint32Array(n);
-  const zBuf = new Float32Array(n);
+  const zBuf = new Float32Array(n).fill(-1e9);
   const idBuf = new Uint16Array(n);
   const shBuf = new Uint8Array(n);
   const emiBuf = new Uint8Array(n);
@@ -72,8 +72,8 @@ export function createStage(aw: number, ah: number): Stage {
       stage._dirtyAll = false;
     },
     setPixel(x: number, y: number, col: number, depth: number, rawId = 0, emissive = 0): boolean {
-      const ix = x | 0, iy = y | 0;
-      if (ix < 0 || ix >= aw || iy < 0 || iy >= ah) return false;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      if (!(ix >= 0 && ix < aw && iy >= 0 && iy < ah)) return false;
       const i = iy * aw + ix;
       if (!(depth > zBuf[i])) return false;
       zBuf[i] = depth;
@@ -154,7 +154,8 @@ export function compositeStage(
       const wd = baseDepth + sz;
       const di = dRow + px;
       const curId = dst.idBuf[di];
-      if (depthTest && curId > 0 && (selfId === 0 || curId !== selfId) && wd < dst.zBuf[di]) {
+      // Pixels without an ID can still have depth, such as a cached sprite or a VFX frame.
+      if (depthTest && (selfId === 0 || curId !== selfId) && wd < dst.zBuf[di]) {
         continue;
       }
       if (selfId !== 0 && curId === selfId && wd < dst.zBuf[di]) {

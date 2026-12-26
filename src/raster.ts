@@ -364,7 +364,7 @@ export function drawVolumeInverse(stage: Stage, vol: Volume, inst: DrawInstance,
   } = inst;
   const { originX, originY, squash = 0.68, lift = 1.0, light, shadeFn = defaultShadeVoxel, planeHysteresis = 0 } = ctx;
 
-  const isSpread = sliceSpread > 1.05;
+  const isSpread = sliceSpread > 1.05 || sliceSpread < 0.95;
   const hasSway = Math.abs(swayX) > 0.02 || Math.abs(swayY) > 0.02;
 
   const detXY = M[0] * (M[4] * squash - M[7] * lift) - M[1] * (M[3] * squash - M[6] * lift);
@@ -373,7 +373,9 @@ export function drawVolumeInverse(stage: Stage, vol: Volume, inst: DrawInstance,
 
   const aXY = Math.abs(detXY), aXZ = Math.abs(detXZ), aYZ = Math.abs(detYZ);
   const preferXY = planeHysteresis > 0 && aXY >= planeHysteresis;
-  if (isSpread || hasSway || preferXY || (aXY >= aXZ && aXY >= aYZ && aXY >= 0.16)) {
+  // Sway and spread only exist on the XY slices, but edge-on slices cover no pixels at all.
+  const forceXY = (isSpread || hasSway || preferXY) && aXY >= 0.08;
+  if (forceXY || (aXY >= aXZ && aXY >= aYZ && aXY >= 0.16)) {
     const zStep = (!isSpread && (preferXY || Math.abs(M[2]) > 0.30 || Math.abs(M[5] * squash - M[8] * lift) > 0.94)) ? 0.5 : 1.0;
     rasterSlicePlane(stage, vol, M, bx, by, bz, partId, originX, originY, squash, lift, light, shadeFn,
       0, 1, 2, h, zStep, 1, w, strideZ, sliceBounds, sliceNonEmpty, isSpread, spreadZ0, sliceSpread, hasSway, swayX, swayY, swayPow);
@@ -422,7 +424,7 @@ export function drawProjectedShadow(
         const kSw = Math.pow(lz * invH, swayPow);
         wx += swayX * kSw; wy += swayY * kSw;
       }
-      if (sliceSpread > 1.01) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
+      if (sliceSpread > 1.01 || sliceSpread < 0.95) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
       wz = Math.max(0, wz);
       const sxp = Math.round(originX + wx + wz * shiftX);
       const syp = Math.round(originY + (wy + wz * shiftY) * squash);
@@ -527,7 +529,7 @@ export function drawDecal(
   const maxY = Math.min(stage.ah - 1, Math.ceil(Math.max(c0y, c1y, c2y, c3y)));
   if (minX > maxX || minY > maxY) return;
   const rawId = partId << 7;
-  const { aw, buf32, zBuf, idBuf } = stage;
+  const { aw, buf32, zBuf, idBuf, emiBuf } = stage;
   for (let sy = minY; sy <= maxY; sy++) {
     const dy = sy - sy0, row = sy * aw;
     for (let sx = minX; sx <= maxX; sx++) {
@@ -543,6 +545,7 @@ export function drawDecal(
         zBuf[i] = depth;
         buf32[i] = col;
         idBuf[i] = rawId;
+        emiBuf[i] = 0;
       }
     }
   }

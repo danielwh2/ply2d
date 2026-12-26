@@ -82,6 +82,11 @@ export function composeHierarchy(
   return resolved;
 }
 
+/** Pitch from `a` to `b` in the limb's vertical plane; past vertical when `b` lies back toward the hip. */
+function pitchInPlane(a: Vec3, b: Vec3, cy: number, sy: number): number {
+  return Math.atan2(b[2] - a[2], (b[0] - a[0]) * cy + (b[1] - a[1]) * sy);
+}
+
 /**
  * Exact 2-bone analytical limb IK (coxa yaw + femur/tibia pitch) with sector clamping.
  */
@@ -119,13 +124,12 @@ export function solveLimbIK2(
     femY + sy * L1 * Math.cos(femurPitch),
     femZ + L1 * Math.sin(femurPitch),
   ];
-  const kHoriz = Math.max(0.5, Math.hypot(foot[0] - knee[0], foot[1] - knee[1]));
-  const tibiaPitch = Math.atan2(foot[2] - knee[2], kHoriz);
   const ankle: Vec3 = [
     femX + cy * dist * Math.cos(phi),
     femY + sy * dist * Math.cos(phi),
     femZ + dist * Math.sin(phi),
   ];
+  const tibiaPitch = pitchInPlane(knee, ankle, cy, sy);
   return {
     yaw,
     femurPitch,
@@ -167,7 +171,9 @@ export function solveLimbIK3(
   const ar = Math.max(1.0, horiz - L3 * Math.cos(tarsusPitch));
   const az = dz - L3 * Math.sin(tarsusPitch);
 
-  const dist = clamp(Math.hypot(ar, az), Math.max(1.0, Math.abs(L1 - L2) + 0.4), L1 + L2 - 0.5);
+  const rawAnkleDist = Math.hypot(ar, az);
+  const dist = clamp(rawAnkleDist, Math.max(1.0, Math.abs(L1 - L2) + 0.4), L1 + L2 - 0.5);
+  if (dist !== rawAnkleDist) clamped = true;
   const phi = Math.atan2(az, ar);
   const cosA = clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
   const femurPitch = phi + Math.acos(cosA);
@@ -177,8 +183,12 @@ export function solveLimbIK3(
     hip[1] + sy * L1 * Math.cos(femurPitch),
     hip[2] + L1 * Math.sin(femurPitch),
   ];
-  const ankle: Vec3 = [hip[0] + cy * ar, hip[1] + sy * ar, hip[2] + az];
-  const tibiaPitch = Math.atan2(ankle[2] - knee[2], Math.max(0.5, Math.hypot(ankle[0] - knee[0], ankle[1] - knee[1])));
+  const ankle: Vec3 = [
+    hip[0] + cy * dist * Math.cos(phi),
+    hip[1] + sy * dist * Math.cos(phi),
+    hip[2] + dist * Math.sin(phi),
+  ];
+  const tibiaPitch = pitchInPlane(knee, ankle, cy, sy);
   return { yaw, femurPitch, tibiaPitch, tarsusPitch, knee, ankle, reachRatio, clamped };
 }
 
@@ -189,6 +199,19 @@ function smoothSwingArc(u: number): number {
   if (u < 0.32) return smootherstep(u / 0.32);
   if (u > 0.68) return 1 - smootherstep((u - 0.68) / 0.32);
   return 1;
+}
+
+/** Two groups that alternate down each side and across it: a tripod gait for six legs. */
+function alternatingGroups(legs: GaitLegSpec[]): number[][] {
+  const groups: number[][] = [[], []];
+  for (const side of [0, 1]) {
+    legs
+      .map((leg, li) => ({ li, x: leg.stanceLocal[0], y: leg.stanceLocal[1] }))
+      .filter((leg) => (leg.x < 0 ? 0 : 1) === side)
+      .sort((a, b) => a.y - b.y)
+      .forEach((leg, rank) => groups[(rank + side) % 2].push(leg.li));
+  }
+  return groups.filter((g) => g.length > 0);
 }
 
 /**
@@ -213,7 +236,8 @@ export function createGaitController(
   const gaitGroups = groups || (
     n === 8 ? [[4, 1, 6, 3], [0, 5, 2, 7]]
       : n === 4 ? [[0, 3], [1, 2]]
-        : [[0], [1]]
+        : n === 2 ? [[0], [1]]
+          : alternatingGroups(legs)
   );
   const fx = new Float64Array(n), fy = new Float64Array(n), fz = new Float64Array(n);
   const active = new Uint8Array(n);
@@ -233,6 +257,7 @@ export function createGaitController(
   }
 
   function reset(bx: number, by: number, turn: number, stanceScale = 1.0) {
+    lastGroup = gaitGroups.length - 1;
     active.fill(0);
     queuedT.fill(-1e9);
     stepEvents.length = 0;
@@ -274,7 +299,7 @@ export function createGaitController(
     }
 
     const anyBusy = gaitGroups.some((g) => g.some((li) => active[li] || queuedT[li] > -1e8));
-    if (walkMode === 1 && !anyBusy) {
+    if (walkMode === 1 && !anyBusy && n > 0) {
       const nextG = (lastGroup + 1) % gaitGroups.length;
       const errOf = (grp: number[]) => {
         let m = 0;
@@ -515,6 +540,7 @@ export function stepRotorcraftCoupled(
     maxRoll = 0.38,
   } = {},
 ): RotorcraftState {
+  if (!(dt > 0)) return state; // no time, no acceleration to divide out
   const prevVx = state.vx, prevVy = state.vy;
   [state.x, state.vx] = dampedSpring(state.x, state.vx, target.x, dt, posFreq, posZeta);
   [state.y, state.vy] = dampedSpring(state.y, state.vy, target.y, dt, posFreq, posZeta);

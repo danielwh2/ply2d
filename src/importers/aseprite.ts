@@ -53,7 +53,10 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
     throw new Error(`Unsupported Aseprite color depth: ${colorDepth}`);
   }
 
-  const layers: Array<{ name: string; visible: boolean; isImage: boolean; opacity: number }> = [];
+  const layers: Array<{ name: string; visible: boolean; isImage: boolean; background: boolean; opacity: number }> = [];
+  /** Visibility of the enclosing group at each nesting level, itself included. */
+  const groupVisible: boolean[] = [];
+  let hasNewPalette = false;
   const palette = new Uint8ClampedArray(256 * 4);
   const frameCels: Array<Map<number, RawCel>> = [];
 
@@ -84,8 +87,13 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
         const opacity = bytes[dStart + 12];
         const nameLen = dv.getUint16(dStart + 16, true);
         const name = decoder.decode(bytes.subarray(dStart + 18, Math.min(dEnd, dStart + 18 + nameLen)));
-        layers.push({ name, visible: (flags & 1) !== 0, isImage: layerType === 0, opacity });
+        const level = dv.getUint16(dStart + 4, true);
+        const reference = (flags & 64) !== 0;
+        const visible = (flags & 1) !== 0 && !reference && (level === 0 || (groupVisible[level - 1] ?? true));
+        groupVisible[level] = visible;
+        layers.push({ name, visible, isImage: layerType === 0, background: (flags & 8) !== 0, opacity });
       } else if (cType === 0x2019 && dStart + 20 <= dEnd) {
+        hasNewPalette = true;
         const first = dv.getUint32(dStart + 4, true);
         const last = dv.getUint32(dStart + 8, true);
         let p = dStart + 20;
@@ -102,7 +110,7 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
             p += 2 + nLen;
           }
         }
-      } else if (cType === 0x0004 && dStart + 2 <= dEnd) {
+      } else if (cType === 0x0004 && !hasNewPalette && dStart + 2 <= dEnd) {
         const packets = dv.getUint16(dStart, true);
         let p = dStart + 2, idx = 0;
         for (let pk = 0; pk < packets && p + 2 <= dEnd; pk++) {
@@ -178,7 +186,7 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
           stripData[di + 3] = Math.round((cel.pixels[si + 1] * cel.opacity) / 255);
         } else {
           const idx = cel.pixels[si];
-          if (idx === transparentIndex) continue;
+          if (idx === transparentIndex && !layers[li].background) continue;
           const pi = idx * 4;
           stripData[di] = palette[pi];
           stripData[di + 1] = palette[pi + 1];

@@ -94,6 +94,7 @@ interface GltfJson {
       baseColorTexture?: { index: number };
     };
     emissiveFactor?: number[];
+    emissiveTexture?: { index: number };
     alphaMode?: string;
   }>;
   textures?: Array<{ source?: number }>;
@@ -196,6 +197,19 @@ export async function parseGlb(input: Uint8Array | ArrayBuffer, opts: ParseGlbOp
     return result;
   };
 
+  // glTF ignores alpha unless the material asks for BLEND or MASK.
+  const opaqueImages = new Map<RgbaImage, RgbaImage>();
+  const asOpaque = (img: RgbaImage): RgbaImage => {
+    let out = opaqueImages.get(img);
+    if (!out) {
+      const data = new Uint8ClampedArray(img.data);
+      for (let i = 3; i < data.length; i += 4) data[i] = 255;
+      out = { width: img.width, height: img.height, data };
+      opaqueImages.set(img, out);
+    }
+    return out;
+  };
+
   const triangles: MeshTriangle[] = [];
   const visitNode = async (nodeIdx: number, parentM: Mat4) => {
     const node = gltf.nodes?.[nodeIdx];
@@ -219,11 +233,17 @@ export async function parseGlb(input: Uint8Array | ArrayBuffer, opts: ParseGlbOp
 
           const matDef = prim.material !== undefined ? gltf.materials?.[prim.material] : undefined;
           const pbr = matDef?.pbrMetallicRoughness;
-          const bcf = pbr?.baseColorFactor ?? [0.78, 0.78, 0.78, 1];
+          // The grey default is for bare geometry: it would darken a texture or vertex colours.
+          const tinted = col !== null || (pbr?.baseColorTexture !== undefined && uv !== null);
+          const bcf = pbr?.baseColorFactor ?? (tinted ? [1, 1, 1, 1] : [0.78, 0.78, 0.78, 1]);
+          const ef = matDef?.emissiveFactor;
+          // A black base would hide the glow. With a texture the factor alone says nothing about colour.
+          const black = Math.max(bcf[0], bcf[1], bcf[2]) < 0.1;
+          const glow = ef && black && !matDef?.emissiveTexture && !pbr?.baseColorTexture ? ef : [0, 0, 0];
           const color: Color3 = [
-            clamp(Math.round(bcf[0] * 255), 0, 255),
-            clamp(Math.round(bcf[1] * 255), 0, 255),
-            clamp(Math.round(bcf[2] * 255), 0, 255),
+            clamp(Math.round((bcf[0] + glow[0]) * 255), 0, 255),
+            clamp(Math.round((bcf[1] + glow[1]) * 255), 0, 255),
+            clamp(Math.round((bcf[2] + glow[2]) * 255), 0, 255),
           ];
           const metallic = pbr?.metallicFactor ?? 0;
           const rough = pbr?.roughnessFactor ?? 0.9;
@@ -231,12 +251,12 @@ export async function parseGlb(input: Uint8Array | ArrayBuffer, opts: ParseGlbOp
           if (matDef?.alphaMode === "BLEND" && (bcf[3] ?? 1) < 0.85) material = MAT_GLASS;
           else if (metallic >= 0.45) material = rough < 0.35 ? MAT_CHROME : MAT_SATIN;
           else if (rough < 0.3) material = MAT_SATIN;
-          const ef = matDef?.emissiveFactor;
           const emissive = !!ef && ef[0] + ef[1] + ef[2] > 0.15;
           let texture: RgbaImage | null = null;
           if (pbr?.baseColorTexture !== undefined && uv) {
             const srcIdx = gltf.textures?.[pbr.baseColorTexture.index]?.source;
             if (srcIdx !== undefined) texture = await getImage(srcIdx);
+            if (texture && (matDef?.alphaMode ?? "OPAQUE") === "OPAQUE") texture = asOpaque(texture);
           }
 
           const getPos = (i: number): Vec3 => transformPoint(worldM, [pos.data[i * 3], pos.data[i * 3 + 1], pos.data[i * 3 + 2]]);
@@ -272,7 +292,8 @@ export async function parseGlb(input: Uint8Array | ArrayBuffer, opts: ParseGlbOp
   };
 
   const rootScene = gltf.scenes?.[gltf.scene ?? 0];
-  const roots = rootScene?.nodes ?? gltf.nodes?.map((_, i) => i) ?? [];
+  const childNodes = new Set(gltf.nodes?.flatMap((n) => n.children ?? []));
+  const roots = rootScene?.nodes ?? gltf.nodes?.map((_, i) => i).filter((i) => !childNodes.has(i)) ?? [];
   const rootM = identity4();
   for (const r of roots) await visitNode(r, rootM);
 

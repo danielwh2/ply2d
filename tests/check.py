@@ -20,6 +20,7 @@ from views_to_slices import (  # noqa: E402
     thin_runs,
     views_to_slices,
 )
+import articulate  # noqa: E402
 from articulate import (  # noqa: E402
     MAT_CHROME,
     MAT_GLASS,
@@ -448,5 +449,30 @@ with tempfile.TemporaryDirectory() as td:
     build_rig_viewer(rp, ah_p, title="Atlas Rig")
     ah_txt = ah_p.read_text(encoding="utf-8")
     assert '"atlas": {' in ah_txt and "decodePartVolumeFromPixels" in ah_txt and '"slicesUri"' in ah_txt
+
+    # 24. A title cannot close the viewer's <script> and break the page.
+    build_rig_viewer(rp, ah_p, title="</script><h1>x")
+    stack_p = td_p / "stack_viewer.html"
+    build_html_viewer(np.full((2, 4, 4, 4), 255, np.uint8), [np.full((4, 4, 4), 255, np.uint8)] * 4, stack_p, "</script><h1>x")
+    for page in (ah_p, stack_p):
+        assert "</script><h1>" not in page.read_text(encoding="utf-8"), f"{page.name}: title escapes its script tag"
+
+    # 25. An atlas packed into another folder is still found from rig.json.
+    am = pack_rig_atlas(rp, td_p / "shared")
+    assert (rp.parent / am["slices"]).exists(), f"rig.json points at a missing atlas: {am['slices']}"
+
+    # 26. A spread part seen edge-on is still drawn.
+    ma["axis"] = "x"
+    write_rig_manifest(td_p, [ma, mb], (18, 20, 10))
+    seen: list[dict] = []
+    render_frame = articulate._render_rig_frame
+    articulate._render_rig_frame = lambda loaded, *a, **k: (seen.append(loaded), render_frame(loaded, *a, **k))[1]
+    render_rig_preview(rp, td_p / "edge.png")
+    articulate._render_rig_frame = render_frame
+    flat = [
+        (np.asarray(render_frame(seen[0], 0, 32, angles_deg={"base": a}, slice_spread=1.5, shadow=False)) != (246, 244, 238)).any(-1).sum()
+        for a in range(0, 91, 2)
+    ]
+    assert min(flat) > 60, f"spread part vanished when edge-on: {min(flat)} px"
 
 print("ok")
