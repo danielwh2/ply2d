@@ -1302,6 +1302,7 @@ function solveLimbIK2(hip, foot, L1, L2, { nomYaw = null, maxYawDelta = 0.58, co
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const rawHoriz = Math.hypot(dx, dy);
   const horiz = Math.max(0.5, rawHoriz - coxaLen);
+  if (rawHoriz - coxaLen < 0.5) clamped = true;
   const rawDist = Math.hypot(horiz, dz);
   const maxReach = L1 + L2 - 0.4;
   const minReach = Math.max(1, Math.abs(L1 - L2) + 0.4);
@@ -1344,11 +1345,14 @@ function solveLimbIK3(hip, foot, L1, L2, L3, { nomYaw = null, maxYawDelta = 0.24
     }
   }
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  const horiz = Math.max(1, Math.hypot(dx, dy));
+  const rawHoriz = Math.hypot(dx, dy);
+  const horiz = Math.max(1, rawHoriz);
   const rawDist = Math.hypot(horiz, dz);
   const reachRatio = rawDist / (L1 + L2 + L3);
   const tarsusPitch = mix(tarsusPitchNear, tarsusPitchFar, clamp((reachRatio - 0.65) / 0.3, 0, 1));
-  const ar = Math.max(1, horiz - L3 * Math.cos(tarsusPitch));
+  const rawAr = horiz - L3 * Math.cos(tarsusPitch);
+  const ar = Math.max(1, rawAr);
+  if (rawHoriz < 1 || rawAr < 1) clamped = true;
   const az = dz - L3 * Math.sin(tarsusPitch);
   const rawAnkleDist = Math.hypot(ar, az);
   const dist = clamp(rawAnkleDist, Math.max(1, Math.abs(L1 - L2) + 0.4), L1 + L2 - 0.5);

@@ -224,6 +224,8 @@ with tempfile.TemporaryDirectory() as td:
     # Verify default matte-only volume omits materials.png cleanly
     m_plain = export_part(vb, Path(td), "plain")
     assert "materials" not in m_plain and not (Path(td) / "plain_materials.png").exists()
+    # The default pivot is the middle voxel, so a spinning part does not wobble.
+    assert m_plain["pivot"] == [4.5, 4.5, 2.0], f"default pivot is off centre: {m_plain['pivot']}"
 
     # 10. Standalone 3D articulated rig viewer embeds slices/normals/emissive/materials/decals and rig controls.
     rig_html_path = Path(td) / "rig_viewer.html"

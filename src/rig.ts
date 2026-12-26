@@ -110,6 +110,7 @@ export function solveLimbIK2(
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const rawHoriz = Math.hypot(dx, dy);
   const horiz = Math.max(0.5, rawHoriz - coxaLen);
+  if (rawHoriz - coxaLen < 0.5) clamped = true; // under the hip, or inside the coxa
   const rawDist = Math.hypot(horiz, dz);
   const maxReach = L1 + L2 - 0.4;
   const minReach = Math.max(1.0, Math.abs(L1 - L2) + 0.4);
@@ -164,11 +165,14 @@ export function solveLimbIK3(
     }
   }
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  const horiz = Math.max(1.0, Math.hypot(dx, dy));
+  const rawHoriz = Math.hypot(dx, dy);
+  const horiz = Math.max(1.0, rawHoriz);
   const rawDist = Math.hypot(horiz, dz);
   const reachRatio = rawDist / (L1 + L2 + L3);
   const tarsusPitch = mix(tarsusPitchNear, tarsusPitchFar, clamp((reachRatio - 0.65) / 0.30, 0, 1));
-  const ar = Math.max(1.0, horiz - L3 * Math.cos(tarsusPitch));
+  const rawAr = horiz - L3 * Math.cos(tarsusPitch);
+  const ar = Math.max(1.0, rawAr);
+  if (rawHoriz < 1 || rawAr < 1) clamped = true; // too close under the hip for the tarsus
   const az = dz - L3 * Math.sin(tarsusPitch);
 
   const rawAnkleDist = Math.hypot(ar, az);

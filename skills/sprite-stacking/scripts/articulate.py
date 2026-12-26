@@ -895,7 +895,8 @@ def export_part(
             for p in (
                 pivot
                 if pivot is not None
-                else (origin[0] + (x0 + x1) * 0.5, origin[1] + (y0 + y1) * 0.5, origin[2] + z0)
+                # Voxel centres lie on whole numbers, so this is the middle one.
+                else (origin[0] + (x0 + x1 - 1) * 0.5, origin[1] + (y0 + y1 - 1) * 0.5, origin[2] + z0)
             )
         ],
         "axis": axis,

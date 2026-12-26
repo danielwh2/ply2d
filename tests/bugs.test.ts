@@ -718,6 +718,16 @@ describe("limb IK", () => {
       }
     }
   });
+  it("calls a limb clamped whenever its tip misses the foot", () => {
+    for (let x = 0; x <= 20; x += 0.25) for (let z = -14; z <= 6; z += 1) {
+      const two = G.solveLimbIK2([0, 0, 0], [x, 0, z], 8, 7, { coxaLen: 2 });
+      if (!two.clamped) expect(Math.hypot(two.ankle[0] - x, two.ankle[2] - z)).toBeLessThan(1e-6);
+      const three = G.solveLimbIK3([0, 0, 0], [x, 0, z], 8, 7, 5);
+      const tip = [three.ankle[0] + 5 * Math.cos(three.tarsusPitch), three.ankle[2] + 5 * Math.sin(three.tarsusPitch)];
+      if (!three.clamped) expect(Math.hypot(tip[0] - x, tip[1] - z)).toBeLessThan(1e-6);
+    }
+  });
+
   it("solveLimbIK3 reports a target out of reach as clamped", () => {
     expect(G.solveLimbIK3([0, 0, 10], [200, 0, 0], 10, 10, 8).clamped).toBe(true);
     expect(G.solveLimbIK3([0, 0, 10], [14, 0, 0], 10, 10, 8).clamped).toBe(false);
