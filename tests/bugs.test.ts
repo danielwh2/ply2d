@@ -27,6 +27,54 @@ describe("scene", () => {
     if (live) scene.add({ id: "car", volume: vol, x: 28 });
     scene.render();
     expect(scene.pick(40, 34)?.id).toBe("tree");
+    scene.remove("tree");
+    expect(scene.pick(40, 34)).toBeNull();
+  });
+
+  it.each([false, true])("picks the front one of two overlapping cached entities (live neighbour: %s)", (live) => {
+    const vol = block(12, 12, 12);
+    const scene = S.createScene(80, 80);
+    const cache = cacheOf(vol);
+    scene.add({ id: "front", cache, y: 6 });
+    scene.add({ id: "behind", cache });
+    if (live) scene.add({ id: "car", volume: vol, x: 28 });
+    scene.render();
+    expect(scene.pick(40, 38)?.id).toBe("front");
+    expect(scene.pick(40, 27)?.id).toBe("behind");
+    expect(scene.pick(2, 2)).toBeNull();
+    // Something solid drawn over the sprites is not them.
+    scene.render({ onAfterOutlines: (stage) => { stage.setPixel(40, 38, 1, 1e6); } });
+    expect(scene.pick(40, 38)).toBeNull();
+  });
+
+  it("hides a cached entity behind terrain drawn in onBeforeEntities", () => {
+    const vol = block(12, 12, 12);
+    const wall = P.packRgba(1, 2, 3);
+    const scene = S.createScene(80, 80);
+    scene.add({ id: "tree", cache: cacheOf(vol) });
+    for (const [depth, seen] of [[500, null], [-500, "tree"]] as const) {
+      scene.render({ onBeforeEntities: (stage) => { for (let y = 0; y < 80; y++) for (let x = 0; x < 80; x++) stage.setPixel(x, y, wall, depth); } });
+      expect(scene.stage.buf32[34 * 80 + 40] === wall).toBe(seen === null);
+      expect(scene.pick(40, 34)?.id ?? null).toBe(seen);
+    }
+  });
+
+  it("outlines live entities past the 510th and picks none of them wrongly", () => {
+    const vol = block(6, 6, 6);
+    const scene = S.createScene(60, 60, { shadows: false });
+    for (let i = 0; i < 510; i++) scene.add({ id: `far${i}`, volume: vol, x: 9999 });
+    scene.add({ id: "a", volume: vol, x: -15 });
+    scene.add({ id: "b", volume: vol, x: 15 });
+    scene.render();
+    expect(scene.pick(15, 27)).toBeNull();
+    expect(scene.pick(45, 27)).toBeNull();
+    const ink = P.packRgba(22, 26, 32);
+    expect(scene.stage.buf32.subarray(27 * 60, 27 * 60 + 30).includes(ink)).toBe(true);
+    // An ID that is given back can be picked again.
+    scene.remove("far7");
+    scene.add({ id: "c", volume: vol, y: 20 });
+    scene.render();
+    expect(scene.pick(30, 40)?.id).toBe("c");
   });
 });
 

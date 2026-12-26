@@ -81,6 +81,7 @@ export interface Volume {
 
 export interface StagePickResult {
   partId: number;
+  /** Slice that was hit while the volume was spread, counted modulo 128. Always 0 without spread. */
   sliceId: number;
   rawId: number;
   depth: number;

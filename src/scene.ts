@@ -6,6 +6,7 @@ import type {
   Light,
   OutlineOptions,
   ShadowInstance,
+  SpanSprite,
   Stage,
   TurntableCache,
   Vec2,
@@ -127,6 +128,7 @@ export interface SceneEntityInput {
   pitch?: number;
   roll?: number;
   radius?: number;
+  /** Ground shadow of a live entity. A `cache` holds its own: call `drawProjectedShadow` in its `renderFn`. */
   shadow?: boolean;
   visible?: boolean;
   swayX?: number;
@@ -137,7 +139,11 @@ export interface SceneEntityInput {
 
 export interface SceneEntity {
   id: string;
-  /** Numeric part ID written into `stage.idBuf` (1..511) for pixel-exact picking. */
+  /**
+   * Part ID that `stage.idBuf` holds where the entity is drawn live, for pixel-exact picking (1..510).
+   * Entities added while all of those are taken share 511, and `scene.pick` finds them only while they
+   * are drawn from a `cache`.
+   */
   pickId: number;
   volume?: Volume;
   cache?: TurntableCache;
@@ -154,6 +160,25 @@ export interface SceneEntity {
   swayY: number;
   sliceSpread: number;
   data: Record<string, unknown>;
+}
+
+interface DrawnSprite {
+  entity: SceneEntity;
+  sprite: SpanSprite;
+  x: number;
+  y: number;
+  depth: number;
+}
+
+/** Relative depth of a cached sprite at a pixel from its anchor, or null where it is transparent. */
+function spriteDepthAt({ runCount, runs, dz, minDx, maxDx, minDy, maxDy }: SpanSprite, dx: number, dy: number): number | null {
+  if (dx < minDx || dx > maxDx || dy < minDy || dy > maxDy) return null;
+  for (let r = 0, off = 0; r < runCount; r++) {
+    const x0 = runs[r * 3 + 1], len = runs[r * 3 + 2];
+    if (runs[r * 3] === dy && dx >= x0 && dx < x0 + len) return dz[off + dx - x0];
+    off += len;
+  }
+  return null;
 }
 
 export interface SceneOptions {
@@ -186,6 +211,9 @@ export interface Scene {
   resize(aw: number, ah: number): void;
 }
 
+/** Pick ID of every entity past the 510th, never handed back by `pick`. The outline needs some ID there. */
+const SHARED_PICK_ID = 511;
+
 export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Scene {
   const squash = opts.squash ?? 0.68;
   const lift = opts.lift ?? 1.0;
@@ -195,19 +223,34 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   const entities = new Map<string, SceneEntity>();
   const byPickId = new Map<number, SceneEntity>();
   let nextPickId = 1;
+  // Cached sprites leave no IDs behind, which keeps their blit fast. pick() looks them up here instead.
+  let drawnSprites: DrawnSprite[] = [];
+  let spritesHaveDepth = false;
 
   const allocPickId = (): number => {
-    for (let tries = 0; tries < 511; tries++) {
+    for (let tries = 0; tries < SHARED_PICK_ID - 1; tries++) {
       const candidate = nextPickId;
-      nextPickId = nextPickId >= 511 ? 1 : nextPickId + 1;
+      nextPickId = nextPickId >= SHARED_PICK_ID - 1 ? 1 : nextPickId + 1;
       if (!byPickId.has(candidate)) return candidate;
     }
-    return 1;
+    return SHARED_PICK_ID;
+  };
+
+  const pickSprite = (x: number, y: number): SceneEntity | null => {
+    const z = stage.zBuf[y * stage.aw + x];
+    // Depthless sprites cover each other in drawing order, and anything with depth here was drawn later.
+    if (!spritesHaveDepth && z > -1e8) return null;
+    for (let i = drawnSprites.length - 1; i >= 0; i--) {
+      const s = drawnSprites[i];
+      const dz = spriteDepthAt(s.sprite, x - s.x, y - s.y);
+      if (dz !== null && (!spritesHaveDepth || Math.fround(s.depth + dz) === z)) return s.entity;
+    }
+    return null;
   };
 
   const scene: Scene = {
     get stage() { return stage; },
-    set stage(s: Stage) { stage = s; },
+    set stage(s: Stage) { stage = s; drawnSprites = []; },
     camera,
     light,
     background: opts.background ?? packRgba(244, 242, 236),
@@ -241,7 +284,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         data: input.data ? { ...input.data } : {},
       };
       entities.set(entity.id, entity);
-      if (!byPickId.has(pickId)) byPickId.set(pickId, entity);
+      if (pickId !== SHARED_PICK_ID) byPickId.set(pickId, entity);
       return entity;
     },
     remove(id) {
@@ -259,14 +302,19 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       nextPickId = 1;
     },
     pick(artX, artY) {
-      const hit = stage.pick(artX, artY);
-      if (!hit) return null;
-      return byPickId.get(hit.partId) ?? null;
+      const x = Math.floor(artX), y = Math.floor(artY);
+      if (!(x >= 0 && y >= 0 && x < stage.aw && y < stage.ah)) return null;
+      const sprite = pickSprite(x, y);
+      if (sprite) return entities.get(sprite.id) === sprite ? sprite : null;
+      const hit = stage.pick(x, y);
+      return (hit && byPickId.get(hit.partId)) ?? null;
     },
     render({ scale = 1, onBeforeEntities, onAfterOutlines } = {}) {
       const q = camera.quantizedOrigin(stage.aw, stage.ah, scale);
       stage.clear(scene.background);
       if (onBeforeEntities) onBeforeEntities(stage, q.originX, q.originY);
+      // Terrain drawn above has depth of its own, which can hide a sprite.
+      const hasTerrain = stage._dirtyAll || stage.dirtyX0 <= stage.dirtyX1;
 
       const shadowList: ShadowInstance[] = [];
       const liveList: Array<{ entity: SceneEntity; vol: Volume; M: ReturnType<typeof rotZXY>; bx: number; by: number; bz: number }> = [];
@@ -314,15 +362,18 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       }
       if (scene.outline) applyOutlines(stage, scene.outlineOpts);
 
+      drawnSprites = [];
+      spritesHaveDepth = hasTerrain || liveList.length > 0;
       if (cachedList.length > 0) {
         cachedList.sort((a, b) => camera.depthOf(a.y, a.z) - camera.depthOf(b.y, b.z));
-        const hasLive = liveList.length > 0;
         for (const e of cachedList) {
           if (!e.cache) continue;
           const sp = e.cache.get(e.yaw);
-          const sx = q.originX + e.x;
-          const sy = q.originY + e.y * camera.squash - e.z * camera.lift;
-          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive, partId: byPickId.get(e.pickId) === e ? e.pickId : 0 });
+          const x = Math.round(q.originX + e.x);
+          const y = Math.round(q.originY + e.y * camera.squash - e.z * camera.lift);
+          const depth = camera.depthOf(e.y, e.z);
+          blitCachedSprite(stage, sp, x, y, depth, { ignoreZ: !spritesHaveDepth });
+          drawnSprites.push({ entity: e, sprite: sp, x, y, depth });
         }
       }
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);
@@ -331,6 +382,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     resize(newAw, newAh) {
       if (newAw === stage.aw && newAh === stage.ah) return;
       stage = createStage(newAw, newAh);
+      drawnSprites = [];
     },
   };
   return scene;

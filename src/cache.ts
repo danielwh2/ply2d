@@ -121,9 +121,7 @@ export function createTurntableCache(
 
 /**
  * Blit a span-packed sprite into `stage` at integer `(x, y)`. Set `ignoreZ: true` when instances
- * are already Y-sorted for pure opaque-run writes with zero depth reads/writes. Pass `partId`
- * (1..511) to make the sprite pickable: its ID is written to `idBuf`, and with `ignoreZ` its
- * depth to `zBuf` too. Without it the sprite leaves no ID behind.
+ * are already Y-sorted for pure opaque-run writes with zero depth reads/writes.
  */
 export function blitCachedSprite(
   stage: Stage,
@@ -131,18 +129,16 @@ export function blitCachedSprite(
   x: number,
   y: number,
   baseDepth = 0,
-  { ignoreZ = false, partId = 0 }: { ignoreZ?: boolean; partId?: number } = {},
+  { ignoreZ = false }: { ignoreZ?: boolean } = {},
 ): void {
   const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
-  const rawId = partId << 7;
-  const overwrite = ignoreZ && rawId !== 0;
   const cx = Math.round(x), cy = Math.round(y);
   const bx0 = cx + sp.minDx, by0 = cy + sp.minDy, bx1 = cx + sp.maxDx, by1 = cy + sp.maxDy;
   if (sp.runCount === 0 || !(bx1 >= 0 && by1 >= 0 && bx0 < aw && by0 < ah)) return;
   const { runCount, runs, px, dz } = sp;
   const inside = bx0 >= 0 && by0 >= 0 && bx1 < aw && by1 < ah;
   let off = 0;
-  if (inside && ignoreZ && !overwrite) {
+  if (inside && ignoreZ) {
     for (let r = 0; r < runCount; r++) {
       const ro = r * 3;
       const dst = (cy + runs[ro]) * aw + cx + runs[ro + 1];
@@ -158,7 +154,7 @@ export function blitCachedSprite(
       for (let k = 0; k < len; k++) {
         const d = baseDepth + dz[off + k];
         const di = dst + k;
-        if (overwrite || d > zBuf[di]) { zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = rawId; emiBuf[di] = 0; }
+        if (d > zBuf[di]) { zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = 0; emiBuf[di] = 0; }
       }
       off += len;
     }
@@ -171,20 +167,20 @@ export function blitCachedSprite(
         const k0 = xs < 0 ? -xs : 0;
         const k1 = xs + len > aw ? aw - xs : len;
         const row = py * aw + xs;
-        if (ignoreZ && !overwrite) {
+        if (ignoreZ) {
           for (let k = k0; k < k1; k++) buf32[row + k] = px[off + k];
         } else {
           for (let k = k0; k < k1; k++) {
             const d = baseDepth + dz[off + k];
             const di = row + k;
-            if (overwrite || d > zBuf[di]) { zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = rawId; emiBuf[di] = 0; }
+            if (d > zBuf[di]) { zBuf[di] = d; buf32[di] = px[off + k]; idBuf[di] = 0; emiBuf[di] = 0; }
           }
         }
       }
       off += len;
     }
   }
-  if ((!ignoreZ || overwrite) && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+  if (!ignoreZ && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
 }
 
 /**
