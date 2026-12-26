@@ -233,6 +233,14 @@ describe("parseVox", () => {
     expect([vol.w, vol.l, vol.h]).toEqual([4, 4, 4]);
   });
 
+  it("keeps diffuse colours matte, though MagicaVoxel writes _rough 0.1 on them, and unset metal shiny", () => {
+    const mat = (props: Record<string, string>) => I.parseVox(voxFile(voxModel([1, 1, 1], [[0, 0, 0]]), chunk("MATL", cat(i32(1), dict(props))))).mat[0];
+    expect(mat({ _type: "_diffuse", _weight: "1", _rough: "0.1", _spec: "0.5", _ior: "0.3" })).toBe(P.MAT_MATTE);
+    expect(mat({ _type: "_metal", _rough: "0.1" })).toBe(P.MAT_CHROME);
+    expect(mat({ _type: "_metal" })).toBe(P.MAT_CHROME);
+    expect(mat({ _type: "_metal", _rough: "0.6" })).toBe(P.MAT_SATIN);
+  });
+
   it("skips models on a hidden layer", () => {
     const vol = I.parseVox(voxFile(
       voxModel([1, 1, 1], [[0, 0, 0]]), voxModel([1, 1, 1], [[0, 0, 0]]),

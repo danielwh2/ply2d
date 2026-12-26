@@ -155,11 +155,12 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
         const kind = props._type || "_diffuse";
         const emit = Number(props._emit || 0);
         const metal = Number(props._metal || 0);
-        const rough = props._rough !== undefined ? Number(props._rough) : 0.5;
+        const rough = props._rough !== undefined ? Number(props._rough) : 0.1;
         let material: MaterialId = MAT_MATTE;
         if (kind === "_glass") material = MAT_GLASS;
         else if (kind === "_metal" || metal >= 0.45) material = rough < 0.35 ? MAT_CHROME : MAT_SATIN;
-        else if (rough < 0.3) material = MAT_SATIN;
+        // MagicaVoxel writes `_rough 0.1` on every plain diffuse colour, where it has no effect.
+        else if (kind !== "_diffuse" && rough < 0.3) material = MAT_SATIN;
         matMap.set(matId, { material, emissive: kind === "_emit" || emit >= 0.1 });
       } else if (id === "nTRN" && contentLen >= 28) {
         const nodeId = dv.getInt32(cStart, true);
