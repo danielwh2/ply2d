@@ -154,6 +154,11 @@ describe("Phaser 3 adapter", () => {
     expect(stack.container.y).toBe(200);
     expect(stack.container.depth).toBeCloseTo(200.2, 5);
     expect(stack.container.children.slice(0, 4)).toEqual(stack.shadowPivots);
+    // Where every layer overlaps, the shadow has the opacity asked for, and not 1 - 0.65 ** 4.
+    const opacity = () => 1 - stack.shadowLayers.reduce((k: number, l: any) => k * (1 - l.alpha), 1);
+    expect(opacity()).toBeCloseTo(0.35, 5);
+    stack.shadowAlpha = 0.6;
+    expect([stack.shadowAlpha, opacity()]).toEqual([0.6, expect.closeTo(0.6, 5)]);
     expect(stack.container.children.slice(4, 8)).toEqual(stack.pivots);
 
     for (let z = 0; z < 4; z++) {
@@ -164,7 +169,6 @@ describe("Phaser 3 adapter", () => {
       expect(stack.shadowPivots[z].scaleY).toBeCloseTo(0.6, 5);
       expect(stack.shadowLayers[z].rotation).toBeCloseTo(0.75, 5);
       expect(stack.shadowLayers[z].tintFill).toBe(0x050607);
-      expect(stack.shadowLayers[z].alpha).toBeCloseTo(0.35, 5);
     }
 
     // Bottom slice is shaded darker; top slice is full brightness (tint cleared).

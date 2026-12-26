@@ -23,6 +23,11 @@ function shadeTint(z, slices, heightShade) {
   return (c << 16) | (c << 8) | c;
 }
 
+/** The shadow layers overlap, so each gets the share that adds up to the requested opacity. */
+function layerAlpha(alpha, slices) {
+  return 1 - Math.pow(1 - alpha, 1 / slices);
+}
+
 /**
  * Orthographic sprite-stack display object for Phaser 3.
  * Rotates each slice before applying Y-squash on its parent container so turns never shear sideways.
@@ -96,7 +101,7 @@ export class SpriteStack {
       const sp = this.scene.add.image(0, 0, this.textureKey, z);
       sp.setRotation(this._yaw);
       sp.setTintFill(this._shadowColor);
-      sp.setAlpha(this._shadowAlpha);
+      sp.setAlpha(layerAlpha(this._shadowAlpha, this.slices));
       pivot.add(sp);
       this.container.addAt(pivot, z);
       this.shadowPivots.push(pivot);
@@ -200,7 +205,7 @@ export class SpriteStack {
   get shadowAlpha() { return this._shadowAlpha; }
   set shadowAlpha(v) {
     this._shadowAlpha = clamp(v, 0, 1);
-    for (let z = 0; z < this.shadowLayers.length; z++) this.shadowLayers[z].setAlpha(this._shadowAlpha);
+    for (let z = 0; z < this.shadowLayers.length; z++) this.shadowLayers[z].setAlpha(layerAlpha(this._shadowAlpha, this.slices));
   }
 
   get shadowOffset() { return [this._shadowOffset[0], this._shadowOffset[1]]; }

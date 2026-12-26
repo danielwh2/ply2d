@@ -171,17 +171,19 @@ func _draw() -> void:
 
 	var w := float(tex_w) / float(slices)
 	var h := float(sheet.get_height())
-	var rect := Rect2(-(w - 1.0) * 0.5, -(h - 1.0) * 0.5, w, h)
+	var rect := Rect2(-w * 0.5, -h * 0.5, w, h)
 	var total_spread := maxf(0.1, spread + _spread_offset)
 	var spin := Transform2D(yaw, Vector2.ZERO)
 
 	if shadow:
+		# The shadow layers overlap, so each gets the share that adds up to the requested opacity.
+		var layer_shadow := Color(shadow_color, 1.0 - pow(1.0 - clampf(shadow_color.a, 0.0, 1.0), 1.0 / slices))
 		for z in slices:
 			var lift := float(z) * spacing * total_spread
 			var off := Vector2(roundf(lift * shadow_offset.x), roundf(lift * shadow_offset.y * squash))
 			var xform := Transform2D(Vector2(1.0, 0.0), Vector2(0.0, squash), off) * spin
 			draw_set_transform_matrix(xform)
-			draw_texture_rect_region(sheet, rect, Rect2(float(z) * w, 0.0, w, h), shadow_color)
+			draw_texture_rect_region(sheet, rect, Rect2(float(z) * w, 0.0, w, h), layer_shadow)
 
 	for z in slices:
 		var t := float(z) / float(maxi(1, slices - 1))
