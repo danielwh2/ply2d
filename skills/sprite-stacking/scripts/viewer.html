@@ -354,7 +354,17 @@ const els = {
 
 function clampByte(v) { return v < 0 ? 0 : (v > 255 ? 255 : v | 0); }
 function packABGR(r, g, b, a = 255) { return ((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255); }
+function angleText() { return `${((Math.round(state.angle) % 360) + 360) % 360}°`; }
+function showAngle() {
+  els.angleOut.textContent = angleText();
+  els.angle.value = parseInt(els.angleOut.textContent, 10);
+}
 function lerp(a, b, t) { return a + (b - a) * t; }
+
+function loadFileImage(file) {
+  const url = URL.createObjectURL(file);
+  return loadImage(url).finally(() => URL.revokeObjectURL(url));
+}
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -650,7 +660,7 @@ function extractVolumeFromImage(img, count, populateShatter = false) {
       for (let x = 0; x < w; x++) {
         const i = row + x;
         const p = i * 4;
-        if (data[p + 3] > 0) {
+        if (data[p + 3] > 127) {
           const idx = base + i;
           occ[idx] = 1;
           const r = data[p], g = data[p + 1], b = data[p + 2];
@@ -1661,7 +1671,7 @@ function drawSceneFrame() {
 
   const label = state.scene === "street" ? "Neon Street" : "Meadow Island";
   const extra = state.userProps.length ? ` · +${state.userProps.length} prop${state.userProps.length > 1 ? "s" : ""}` : "";
-  readout.textContent = `${label}${extra} · ${Math.round(((state.angle % 360) + 360) % 360)}° · ${state.lastRenderMs.toFixed(1)}ms`;
+  readout.textContent = `${label}${extra} · ${angleText()} · ${state.lastRenderMs.toFixed(1)}ms`;
 }
 
 // ============================================================
@@ -1755,6 +1765,7 @@ function updateDrive(dt) {
 
   // Sync angle slider to vehicle heading (+90° aligns top-down nose with +X heading)
   state.angle = (((drive.heading * 180) / Math.PI - 90) % 360 + 360) % 360;
+  showAngle();
 }
 
 function drawDriveFrame() {
@@ -2140,7 +2151,7 @@ function drawFrame() {
       ctx.fillRect(Math.round(wx / s) * s, Math.round(wy / s) * s, (4 + (i % 3) * 2) * s, s);
     }
     state.lastRenderMs = performance.now() - t0;
-    readout.textContent = `Wind · ${Math.round(((state.angle % 360) + 360) % 360)}° · ${state.lastRenderMs.toFixed(1)}ms`;
+    readout.textContent = `Wind · ${angleText()} · ${state.lastRenderMs.toFixed(1)}ms`;
     return;
   }
 
@@ -2220,7 +2231,7 @@ function drawFrame() {
   ctx.drawImage(buf, 0, 0, cw, ch);
   drawWeatherOverlay(ctx, buf.width, buf.height, s, env);
   state.lastRenderMs = performance.now() - t0;
-  readout.textContent = `${Math.round(((state.angle % 360) + 360) % 360)}° · squash ${state.squash.toFixed(2)} · spacing ${spacing.toFixed(2)} · ${state.lastRenderMs.toFixed(1)}ms`;
+  readout.textContent = `${angleText()} · squash ${state.squash.toFixed(2)} · spacing ${spacing.toFixed(2)} · ${state.lastRenderMs.toFixed(1)}ms`;
 }
 
 let lastT = performance.now();
@@ -2252,8 +2263,7 @@ function tick(now) {
     } else if (state.playing) {
       if (state.mode === "turntable" || state.mode === "scene") {
         state.angle = (state.angle + dt * (state.mode === "scene" ? 26 : 55)) % 360;
-        els.angle.value = String(Math.round(state.angle));
-        els.angleOut.textContent = `${Math.round(state.angle)}°`;
+        showAngle();
         needsDraw = true;
       } else if (state.mode === "scan") {
         state.scanZ += dt * Math.max(8, state.slices * 0.42);
@@ -2262,6 +2272,7 @@ function tick(now) {
       } else if (state.mode === "exploded") {
         state.explodePhase += dt * 1.6;
         state.angle = (state.angle + dt * 28) % 360;
+        showAngle();
         needsDraw = true;
       }
     }
@@ -2281,8 +2292,10 @@ stage.addEventListener("pointerdown", (e) => {
     triggerShatter();
     return;
   }
+  if (drag && stage.hasPointerCapture(drag.id)) return; // a second finger must not take the drag over
   stage.setPointerCapture(e.pointerId);
   drag = {
+    id: e.pointerId,
     x: e.clientX, y: e.clientY,
     angle: state.angle, squash: state.squash,
     sun: state.sunAngle, shift: e.shiftKey,
@@ -2293,7 +2306,7 @@ stage.addEventListener("pointerdown", (e) => {
   }
 });
 stage.addEventListener("pointermove", (e) => {
-  if (!drag) return;
+  if (drag?.id !== e.pointerId) return;
   if (drag.shift) {
     state.sunAngle = ((drag.sun + (e.clientX - drag.x) * 0.7) % 360 + 360) % 360;
     els.sun.value = String(Math.round(state.sunAngle));
@@ -2301,15 +2314,14 @@ stage.addEventListener("pointermove", (e) => {
   } else {
     state.angle = ((drag.angle + (e.clientX - drag.x) * 0.6) % 360 + 360) % 360;
     state.squash = Math.max(0.45, Math.min(1.0, drag.squash + (e.clientY - drag.y) * 0.002));
-    els.angle.value = String(Math.round(state.angle));
-    els.angleOut.textContent = `${Math.round(state.angle)}°`;
+    showAngle();
     els.squash.value = state.squash.toFixed(2);
     els.squashOut.textContent = state.squash.toFixed(2);
   }
   state.dirty = true;
 });
-stage.addEventListener("pointerup", () => { drag = null; });
-stage.addEventListener("pointercancel", () => { drag = null; });
+stage.addEventListener("pointerup", (e) => { if (drag?.id === e.pointerId) drag = null; });
+stage.addEventListener("pointercancel", (e) => { if (drag?.id === e.pointerId) drag = null; });
 
 function syncPlayUI() {
   const isPlay = state.mode === "play";
@@ -2391,7 +2403,7 @@ els.play.addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT") return;
+  if (e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
   if (state.mode === "play" && state.toy === "drive") {
     if (e.code === "KeyW" || e.code === "ArrowUp") { keys.up = true; e.preventDefault(); return; }
     if (e.code === "KeyS" || e.code === "ArrowDown") { keys.down = true; e.preventDefault(); return; }
@@ -2412,6 +2424,8 @@ window.addEventListener("keyup", (e) => {
   if (e.code === "KeyD" || e.code === "ArrowRight") keys.right = false;
   if (e.code === "Space") keys.brake = false;
 });
+// A key released in another window never sends its keyup here.
+window.addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
 
 els.angle.addEventListener("input", () => {
   state.angle = Number(els.angle.value);
@@ -2436,7 +2450,8 @@ els.scale.addEventListener("input", () => {
   state.dirty = true;
 });
 els.slices.addEventListener("change", () => {
-  const n = Math.max(1, Number(els.slices.value) || 1);
+  const n = Math.max(1, Math.min(256, Math.round(Number(els.slices.value)) || 1));
+  els.slices.value = String(n);
   state.slices = n;
   if (state.sheetImg) extractSlices(state.sheetImg, n);
 });
@@ -2558,8 +2573,7 @@ els.recordBtn.addEventListener("click", () => {
     if (activeRec !== recState) return;
     const prog = Math.min(1, (now - recState.startTime) / durationMs);
     state.angle = (recState.startAngle + prog * 360) % 360;
-    els.angle.value = String(Math.round(state.angle));
-    els.angleOut.textContent = `${Math.round(state.angle)}°`;
+    showAngle();
     drawFrame();
     const env = getLightingEnv(state.timeOfDay, state.sunAngle);
     recCtx.fillStyle = env.bgHex;
@@ -2578,11 +2592,10 @@ els.recordBtn.addEventListener("click", () => {
 
 // File load / drag-drop (supports multi-PNG diorama drops and + Add Prop)
 async function addPropFile(file) {
-  const url = URL.createObjectURL(file);
-  const img = await loadImage(url);
+  const img = await loadFileImage(file);
   // Infer slice count from aspect ratio if height divides width cleanly, else fall back to current slices
-  const guessed = img.height > 0 && img.width >= img.height * 2
-    ? Math.max(1, Math.round(img.width / img.height))
+  const guessed = img.width >= img.height * 2 && img.width % img.height === 0
+    ? img.width / img.height
     : state.slices;
   const vol = extractVolumeFromImage(img, guessed, false);
   if (!vol) return;
@@ -2604,8 +2617,7 @@ async function addPropFile(file) {
 }
 
 async function loadFile(file) {
-  const url = URL.createObjectURL(file);
-  const img = await loadImage(url);
+  const img = await loadFileImage(file);
   state.sheetImg = img;
   state.topImg = null;
   state.sideImg = null;
@@ -2615,6 +2627,7 @@ async function loadFile(file) {
 
 document.getElementById("fileInput").addEventListener("change", async (e) => {
   const files = Array.from(e.target.files || []);
+  e.target.value = ""; // so that picking the same file again fires a change
   if (!files.length) return;
   await loadFile(files[0]);
   for (let i = 1; i < files.length; i++) await addPropFile(files[i]);
