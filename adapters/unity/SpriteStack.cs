@@ -196,7 +196,7 @@ namespace Ply2D
                 sprite.hideFlags = HideFlags.DontSave;
                 _createdSprites[z] = sprite;
 
-                if (shadow)
+                if (shadow && z % ShadowStride(count) == 0)
                 {
                     var sPivot = CreateLayer(ShadowPivotPrefix + z, $"Shadow_{z}", sprite, out var sLayer, out var sSr);
                     _shadowPivots[z] = sPivot;
@@ -218,6 +218,9 @@ namespace Ply2D
             _builtShadow = shadow;
             ApplyTransform();
         }
+
+        /// <summary>Every how many slices one casts a shadow: past 16 layers each would be too faint for 8-bit colour.</summary>
+        private static int ShadowStride(int count) => Mathf.CeilToInt(count / 16f);
 
         private Transform CreateLayer(string pivotName, string layerName, Sprite sprite, out Transform layer, out SpriteRenderer sr)
         {
@@ -328,7 +331,7 @@ namespace Ply2D
             float denom = Mathf.Max(1, count - 1);
             // The shadow layers overlap, so each gets the share that adds up to the requested opacity.
             var layerShadow = shadowColor;
-            layerShadow.a = 1f - Mathf.Pow(1f - Mathf.Clamp01(shadowColor.a), 1f / count);
+            layerShadow.a = 1f - Mathf.Pow(1f - Mathf.Clamp01(shadowColor.a), 1f / Mathf.Ceil(count / (float)ShadowStride(count)));
 
             for (int z = 0; z < count; z++)
             {

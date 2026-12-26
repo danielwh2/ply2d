@@ -317,6 +317,8 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
     onLoadRef.current = onLoad;
     onErrorRef.current = onError;
     onPoseRef.current = onPoseChange;
+    const spreadRef = useRef(spread);
+    spreadRef.current = spread;
 
     const isDirect = isVolume(src);
     const { volume, status, error } = useSpriteVolume(
@@ -354,7 +356,7 @@ export const SpriteStack = /* @__PURE__ */ forwardRef<SpriteStackHandle, SpriteS
         scale,
         squash,
         spacing,
-        spread,
+        get spread() { return spreadRef.current; }, // reset() goes back to the prop as it is now
         outline,
         shadow,
         background,

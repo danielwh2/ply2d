@@ -47,7 +47,7 @@ function wrapAngleDiff(target, cur) {
 function dampedSpring(x, v, target, dt, freq, zeta) {
   const w = 2 * Math.PI * freq;
   const k = w * dt;
-  if (k > 0 && k * (k + 4 * zeta) >= 4) {
+  if (k > 0 && k < Infinity && k * (k + 4 * zeta) >= 4) {
     const n = Math.min(1e3, Math.ceil(k * (1 + 2 * zeta)));
     for (let i = 0; i < n; i++) [x, v] = dampedSpring(x, v, target, dt / n, freq, zeta);
     return [x, v];

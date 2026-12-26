@@ -275,7 +275,8 @@ export async function parseGlb(input: Uint8Array | ArrayBuffer, opts: ParseGlbOp
           const getPos = (i: number): Vec3 => transformPoint(worldM, [pos.data[i * 3], pos.data[i * 3 + 1], pos.data[i * 3 + 2]]);
           // Some exporters leave out `normalized` and store 0..255 (or 0..65535). The whole accessor decides, not one dark vertex.
           const top = col ? col.data.reduce((m, v) => Math.max(m, v), 0) : 0;
-          const colMax = top < 2 ? 1 : top < 256 ? 255 : 65535;
+          const isFloat = col && gltf.accessors?.[prim.attributes.COLOR_0]?.componentType === 5126;
+          const colMax = top < (isFloat ? 16 : 2) ? 1 : top < 256 ? 255 : 65535; // floats may run past 1 for brightness
           const getCol = (i: number): Color3 | undefined => col ? [
             toSrgb(col.data[i * col.comps] / colMax),
             toSrgb(col.data[i * col.comps + 1] / colMax),

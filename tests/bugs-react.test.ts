@@ -102,6 +102,30 @@ describe("React components", () => {
     });
   });
 
+  it("SpriteStack resets to the spread prop it has now, not the one it was mounted with", () => {
+    const volume = block(8, 8, 8);
+    const el = (spread: number) => createElement(R.SpriteStack, { src: volume, spread, interactive: true });
+    mount(() => el(1), ({ canvas, pump, rerender }) => {
+      const small = canvas.width;
+      rerender(el(3));
+      const wide = canvas.width;
+      expect(wide).toBeGreaterThan(small);
+      canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
+      pump(16);
+      expect(canvas.width).toBe(wide);
+    });
+  });
+
+  it("useSpriteVolume reloads when includeHidden changes", () => {
+    let fetches = 0;
+    vi.stubGlobal("fetch", async () => { fetches++; throw new Error("offline"); });
+    const Probe = ({ includeHidden }: { includeHidden: boolean }) => { R.useSpriteVolume("a.aseprite", { includeHidden }); return createElement("canvas"); };
+    mount(() => createElement(Probe, { includeHidden: false }), ({ rerender }) => {
+      rerender(createElement(Probe, { includeHidden: true }));
+      expect(fetches).toBe(2);
+    });
+  });
+
   it("useSpriteVolume reloads when the OBJ materials change", () => {
     const seen: string[] = [];
     vi.stubGlobal("fetch", async (u: string) => { seen.push(u); throw new Error("offline"); });

@@ -188,6 +188,15 @@ describe("Phaser 3 adapter", () => {
     expect(stack.shadowLayers.length).toBe(0);
   });
 
+  it.each([1, 14, 17, 48, 128])("shadows a stack of %d slices at the opacity asked for, on 8-bit ground", (slices) => {
+    const stack = new PhaserSpriteStack(makeMockPhaserScene(), 0, 0, "tower", slices, { squash: 1, shadowOffset: [1, 0] });
+    const blended = (ground: number) => stack.shadowLayers.reduce((c: number, l: any) => Math.round(c + (0x14 - c) * l.alpha), ground);
+    for (const ground of [200, 90]) expect(Math.abs(blended(ground) - (ground + (0x14 - ground) * 0.28))).toBeLessThan(5);
+    // The layers still reach as far as the slices they stand for.
+    expect(slices - 1 - stack.shadowPivots.at(-1).x).toBeLessThan(8);
+    expect(stack.container.children.slice(stack.shadowPivots.length)).toEqual(stack.pivots);
+  });
+
   it("allocates shadows lazily when toggled on, runs autoSpin and explode spring, and resets pose", () => {
     const scene = makeMockPhaserScene();
     const stack = new PhaserSpriteStack(scene, 0, 0, "car", 3, {

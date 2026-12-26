@@ -69,6 +69,24 @@ describe("scene", () => {
     }
   });
 
+  it.each([{ sliceSpread: 0.5 }, { sliceSpread: 2 }, { pitch: 0.4 }])("still draws an entity that has only a cache with %o", (pose) => {
+    const scene = S.createScene(80, 80);
+    scene.add({ id: "a", cache: cacheOf(block(12, 12, 12)), ...pose });
+    scene.render();
+    expect(scene.pick(40, 34)?.id).toBe("a");
+  });
+
+  it("picks nothing from the last frame after a resize or a new stage", () => {
+    for (const swap of [(s: S.Scene) => s.resize(90, 90), (s: S.Scene) => { s.stage = P.createStage(80, 80); s.stage.clear(0); }]) {
+      const scene = S.createScene(80, 80);
+      scene.add({ id: "a", cache: cacheOf(block(12, 12, 12)) });
+      scene.render();
+      expect(scene.pick(40, 34)?.id).toBe("a");
+      swap(scene);
+      expect(scene.pick(40, 34)).toBeNull();
+    }
+  });
+
   it("hides a cached entity behind terrain drawn in onBeforeEntities", () => {
     const vol = block(12, 12, 12);
     const wall = P.packRgba(1, 2, 3);
@@ -176,6 +194,10 @@ describe("dampedSpring at low frame rates", () => {
   });
 });
 
+it("dampedSpring returns when dt is Infinity", () => {
+  expect(() => P.dampedSpring(0, 0, 1, Infinity, 3.2, 0.42)).not.toThrow();
+});
+
 describe("createLoop fixedDt", () => {
   it.each([0, -1, NaN])("rejects %d, which would tick for ever or not at all", (fixedDt) => {
     expect(() => S.createLoop(() => {}, () => {}, { fixedDt })).toThrow(RangeError);
@@ -281,6 +303,17 @@ describe("parseVox", () => {
     expect(mat({ _type: "_metal", _rough: "0.6" })).toBe(P.MAT_SATIN);
   });
 
+  it("turns an odd-sized model about MagicaVoxel's pivot, half the size rounded down", () => {
+    const shape = (id: number, model: number) => chunk("nSHP", cat(i32(id), dict(), i32(1, model), dict()));
+    const xs = (rot: Record<string, string>) => [...new Set(cells(I.parseVox(voxFile(
+      voxModel([3, 1, 1], [[0, 0, 0], [1, 0, 0], [2, 0, 0]]), voxModel([2, 2, 2], [[0, 0, 0]]),
+      trn(0, 1), chunk("nGRP", cat(i32(1), dict(), i32(2, 2, 4))),
+      trn(2, 3, rot), shape(3, 0), trn(4, 5, { _t: "10 1 1" }), shape(5, 1),
+    ))).map((c) => Number(c.split(",")[0])))].sort((a, b) => a - b);
+    expect(xs({})).toEqual([0, 1, 2, 10]); // spans -1..1, then 9
+    expect(xs({ _r: "52" })).toEqual([0, 1, 2, 11]); // spans -2..0
+  });
+
   it("skips models on a hidden layer", () => {
     const vol = I.parseVox(voxFile(
       voxModel([1, 1, 1], [[0, 0, 0]]), voxModel([1, 1, 1], [[0, 0, 0]]),
@@ -305,6 +338,11 @@ describe("parseObj", () => {
   it("reads near-black vertices of a 0..255 file as black", () => {
     const { triangles: [t] } = I.parseObj(tri(["200 10 10", "1 1 1", "0 1 0"]));
     expect([t.ca, t.cb, t.cc]).toEqual([[200, 10, 10], [1, 1, 1], [0, 1, 0]]);
+  });
+
+  it("tints vertex colours with a defaultColor that was asked for", () => {
+    const tri = I.parseObj("v 0 0 0 1 1 1\nv 1 0 0 1 1 1\nv 0 1 0 1 1 1\nf 1 2 3", { defaultColor: [255, 0, 0] }).triangles[0];
+    expect(tri.color).toEqual([255, 0, 0]);
   });
 
   it("tells apart material names that share their first word", () => {
@@ -389,6 +427,13 @@ describe("parseGlb", () => {
     expect([tri.ca![0] < 20, tri.cb, tri.cc]).toEqual([true, [255, 255, 255], [0, 0, 0]]);
   });
 
+  it("clips float colours brighter than 1 instead of darkening all the others", async () => {
+    const { json, bin } = base({ POSITION: 0, COLOR_0: 1 });
+    new Float32Array(bin.buffer, 36, 3).set([2.5, 1, 1]);
+    const [tri] = (await I.parseGlb(glbOf(json, bin))).triangles;
+    expect([tri.ca, tri.cb]).toEqual([[255, 255, 255], [255, 255, 255]]);
+  });
+
   it("reads triangle strips and fans", async () => {
     const quad = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]).buffer);
     const tris = async (mode: number) => (await I.parseGlb(glbOf({
@@ -436,6 +481,14 @@ describe("voxelizeMesh textures", () => {
     expect(strip(1, 1)).toBe("bbbbbbbb");
     expect(strip(0, 2)).toBe("rggbrggb");
     expect(strip(-1, 0)).toBe("rrggggbb");
+    expect(strip(1, 2)).toBe("rrggggbb");
+  });
+
+  it("draws nothing for triangles without area, such as the joins inside a strip", () => {
+    const occ = (obj: string) => I.parseObjToVolume(obj, { resolution: 20 }).occCount;
+    const v = "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 10 10 0\nv 9 10 0\nv 10 9 0\nf 4 5 6\n";
+    const alone = occ(`${v}f 1 2 3`);
+    expect([occ(`${v}f 1 2 3\nf 1 1 4`), occ(`${v}f 1 2 3\nf 1 4 4`), occ(`${v}f 1 2 3\nf 4 1 4`)]).toEqual([alone, alone, alone]);
   });
 });
 
@@ -484,6 +537,17 @@ describe("parseAseprite", () => {
     expect([await occ(0, faint), await occ(1, faint), await occ(1, layer({ level: 1 })), await occ(3, layer({ level: 1 }))]).toEqual([1, 0, 1, 1]);
     half[6 + 12] = 100;
     expect(await occ(3, layer({ level: 1 }))).toBe(0);
+  });
+
+  it("applies layer opacity to grayscale and indexed files too", async () => {
+    const faint = layer({});
+    faint[6 + 12] = 100;
+    for (const f of [file(16, faint, cel(0, [200, 255])), file(8, faint, newPal([[0, 0, 0, 0], [9, 8, 7, 255]]), cel(0, [1]))]) {
+      f[14] = 1;
+      expect((await I.parseAseprite(f)).occCount).toBe(0);
+      f[14] = 0;
+      expect((await I.parseAseprite(f)).occCount).toBe(1);
+    }
   });
 
   it.each([0x0011, 0x000b])("reads the oldest palette (chunk 0x%x), whose values run 0..63", async (type) => {
@@ -579,9 +643,9 @@ describe("createSpriteStack", () => {
     const after = (upAt: number) => {
       let moved = 0;
       mount({ interactive: { tilt: false } }, ({ ctrl, canvas, pump }) => {
-        pointer(canvas, "pointerdown", 10, 0);
-        pointer(canvas, "pointermove", 30, 10);
-        pointer(canvas, "pointerup", 30, upAt);
+        pointer(canvas, "pointerdown", 10, 5000);
+        pointer(canvas, "pointermove", 30, 5010);
+        pointer(canvas, "pointerup", 30, 5000 + upAt);
         const yaw = ctrl.getPose().yaw;
         for (let t = 0; t < 20; t++) pump(1000 + t * 16);
         moved = Math.abs(ctrl.getPose().yaw - yaw);
@@ -597,6 +661,8 @@ describe("createSpriteStack", () => {
       pointer(canvas, "pointerdown", 10, 0, 1);
       pointer(canvas, "pointerdown", 90, 5, 2);
       pointer(canvas, "pointermove", 95, 6, 2);
+      pointer(canvas, "pointerleave", 95, 7, 2);
+      expect(canvas.dataset.dragging).toBe("true");
       expect(ctrl.getPose().yaw).toBe(0);
       pointer(canvas, "pointermove", 20, 10, 1);
       expect(ctrl.getPose().yaw).toBeCloseTo(0.12, 6);
@@ -658,6 +724,20 @@ describe("createSpriteStack", () => {
       expect(watching).toBe(1);
     });
     expect(watching).toBe(0);
+  });
+
+  it("returns to the default light when lightDir is removed, even if only its height differs", () => {
+    const shown = (opts: P.SpriteStackOptions, next?: P.SpriteStackOptions) => {
+      let px = "";
+      mount({ interactive: false, ...opts }, ({ ctrl, pump, pending }) => {
+        pump(0);
+        if (next) ctrl.update(next);
+        for (let i = 1; i < 300 && pending(); i++) pump(i * 16);
+        px = ctrl.stage.buf32.join();
+      });
+      return px;
+    };
+    expect(shown({ lightDir: [-0.52, -0.4, 0.1] }, { lightDir: undefined })).toBe(shown({}));
   });
 
   it("steers the light under reduced motion, which only stops spin, tilt and shatter", () => {
@@ -743,6 +823,9 @@ describe("createGaitController", () => {
   it.each([1, 2, 3, 5, 6, 10])("moves every leg of a %d-legged walker without a groups option", (n) => {
     expect(new Set(walk(n).stepEvents.map((e) => e.leg)).size).toBe(n);
   });
+  it("steps without any legs", () => {
+    expect(walk(0).stepEvents).toEqual([]);
+  });
   it("replays the same steps after reset()", () => {
     const gait = G.createGaitController([[-8, 0], [8, 0], [-8, 9], [8, 9]].map((s) => ({ stanceLocal: s as [number, number] })));
     const first = JSON.stringify(walk(4, gait).stepEvents);
@@ -801,6 +884,17 @@ describe("depth and effects", () => {
     expect(stage.buf32[10 * 20 + 10]).toBe(0xff123456);
   });
 
+  it("hides a wire behind pixels that have depth but no part ID", () => {
+    const strokes = (depth: number) => {
+      let n = 0;
+      const ctx = { save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() { n++; }, stroke() {} } as unknown as CanvasRenderingContext2D;
+      F.drawDepthWire(ctx, stageAt(50), [[2, 5, 0], [15, 5, 0]], ([x, y]) => ({ sx: x, sy: y, ax: x, ay: y, depth }));
+      return n;
+    };
+    expect(strokes(10)).toBe(0);
+    expect(strokes(90)).toBeGreaterThan(0);
+  });
+
   it("keeps the anchor pixel in place when a VFX frame is flipped", () => {
     const img = { width: 6, height: 1, data: new Uint8ClampedArray(24).map((_, i) => (i % 4 === 3 ? 255 : (i >> 2) * 40)) };
     const strip = F.decodeVfxStrip(img, { frames: 1, fw: 6, fh: 1, anchor: [1, 0] } as P.VfxStripSpec);
@@ -824,6 +918,7 @@ describe("depth and effects", () => {
     F.compositeFxZ(fx, s, { 1: [0xffffffff] });
     expect(s.pick(10, 10)).toMatchObject({ partId: 3, emissive: false });
     expect(s.pick(1, 1)).toMatchObject({ emissive: true });
+    s.buf32.forEach((c, i) => { if (c === P.packRgba(20, 22, 28)) expect(s.emiBuf[i]).toBe(0); });
 
     const actor = P.createStage(4, 4);
     actor.clear(0);

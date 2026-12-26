@@ -177,8 +177,10 @@ func _draw() -> void:
 
 	if shadow:
 		# The shadow layers overlap, so each gets the share that adds up to the requested opacity.
-		var layer_shadow := Color(shadow_color, 1.0 - pow(1.0 - clampf(shadow_color.a, 0.0, 1.0), 1.0 / slices))
-		for z in slices:
+		# Past 16 layers each would be too faint for 8-bit colour, so taller stacks skip slices.
+		var stride := ceili(slices / 16.0)
+		var layer_shadow := Color(shadow_color, 1.0 - pow(1.0 - clampf(shadow_color.a, 0.0, 1.0), 1.0 / ceilf(float(slices) / stride)))
+		for z in range(0, slices, stride):
 			var lift := float(z) * spacing * total_spread
 			var off := Vector2(roundf(lift * shadow_offset.x), roundf(lift * shadow_offset.y * squash))
 			var xform := Transform2D(Vector2(1.0, 0.0), Vector2(0.0, squash), off) * spin

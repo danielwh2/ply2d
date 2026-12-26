@@ -20,7 +20,7 @@ describe("ply2d CLI arguments", () => {
     const box = path.join(dir, "box.obj");
     const run = (...args: string[]) => spawnSync(process.execPath, [path.resolve("dist/cli.js"), ...args], { encoding: "utf8", cwd: dir });
     try {
-      fs.writeFileSync(box, "  mtllib box.mtl\nusemtl r\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n");
+      fs.writeFileSync(box, "  mtllib box.mtl\nusemtl r\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3\nusemtl s\nf 1 3 4\n");
       fs.writeFileSync(path.join(dir, "box.mtl"), "newmtl r\nKd 1 0 0\nnewmtl s\nKd 0 1 0\n");
       const refuse = (reason: RegExp, ...args: string[]) => {
         const r = run(...args, "-o", path.join(dir, "out"));
@@ -39,7 +39,7 @@ describe("ply2d CLI arguments", () => {
 
       expect(run("convert", box, "--no-normals", "--up=Z", "--resolution", "8", "-o", "out").status).toBe(0);
       expect(fs.readdirSync(path.join(dir, "out")).sort()).toEqual(["box.stack.json", "box_slices.png"]);
-      expect(JSON.parse(run("inspect", box).stdout).colors).toBe(1);
+      expect(JSON.parse(run("inspect", box).stdout).colors).toBe(2);
       fs.writeFileSync(path.join(dir, "out/evil.stack.json"), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dir, "out/box.stack.json"), "utf8")), name: "../../evil" }));
       refuse(/must not contain a path/, "convert", path.join(dir, "out/evil.stack.json"));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

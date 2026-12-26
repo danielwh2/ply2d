@@ -253,11 +253,10 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
       const mid = node.modelIds[0];
       const m = models[mid];
       if (!m) return;
-      // Turn voxel centres about the model's centre: turning their corners shifts a flipped
-      // even-sized axis by one.
-      const hx = m.size[0] / 2 - 0.5;
-      const hy = m.size[1] / 2 - 0.5;
-      const hz = m.size[2] / 2 - 0.5;
+      // Turn voxel centres, not corners, about MagicaVoxel's pivot: the corner at half the size, rounded down.
+      const hx = Math.floor(m.size[0] / 2) - 0.5;
+      const hy = Math.floor(m.size[1] / 2) - 0.5;
+      const hz = Math.floor(m.size[2] / 2) - 0.5;
       for (let i = 0; i + 3 < m.voxels.length; i += 4) {
         const rv = applyRot(curR, [m.voxels[i] - hx, m.voxels[i + 1] - hy, m.voxels[i + 2] - hz]);
         const wx = Math.floor(curT[0] + rv[0]);

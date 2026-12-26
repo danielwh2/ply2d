@@ -118,7 +118,7 @@ export function parseObj(text: string, opts: ParseObjOptions = {}): MeshData {
         if (vCols[f0.vi] && vCols[f1.vi] && vCols[f2.vi]) {
           tri.ca = vCols[f0.vi]; tri.cb = vCols[f1.vi]; tri.cc = vCols[f2.vi];
           // Vertex colours multiply the material, so an absent one must not tint them grey.
-          if (activeMat === defaultMat) tri.color = [255, 255, 255];
+          if (activeMat === defaultMat && !opts.defaultColor) tri.color = [255, 255, 255];
         }
         if (f0.ti >= 0 && f1.ti >= 0 && f2.ti >= 0) {
           tri.uva = uvs[f0.ti]; tri.uvb = uvs[f1.ti]; tri.uvc = uvs[f2.ti];

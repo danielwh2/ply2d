@@ -325,7 +325,8 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
 
       for (const e of entities.values()) {
         if (!e.visible) continue;
-        if (e.cache && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && e.sliceSpread >= 0.95 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
+        // Without a volume the cache is all there is to draw, in whatever pose.
+        if (e.cache && (!e.volume || (Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && e.sliceSpread >= 0.95 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02))) {
           cachedList.push(e);
           continue;
         }

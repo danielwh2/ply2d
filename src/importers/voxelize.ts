@@ -148,6 +148,9 @@ export function voxelizeMesh(mesh: MeshData, opts: VoxelizeOptions = {}): Volume
   for (let ti = 0; ti < tris.length; ti++) {
     const { t, a: ra, b: rb, c: rc } = tris[ti];
     const a = mapPt(ra), b = mapPt(rb), c = mapPt(rc);
+    // A triangle without area, such as the joins inside a strip, shows nothing and has no closest point to divide by.
+    const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], f = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    if (Math.hypot(e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]) < 1e-9) continue;
     const x0 = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0]) - hitR));
     const x1 = Math.min(w - 1, Math.floor(Math.max(a[0], b[0], c[0]) + hitR));
     const y0 = Math.max(0, Math.floor(Math.min(a[1], b[1], c[1]) - hitR));
@@ -170,8 +173,12 @@ export function voxelizeMesh(mesh: MeshData, opts: VoxelizeOptions = {}): Volume
             bCol = Math.round((bCol / 255) * (res.u * t.ca[2] + res.v * t.cb[2] + res.w * t.cc[2]));
           }
           if (t.texture && t.uva && t.uvb && t.uvc) {
-            const tu = res.u * t.uva[0] + res.v * t.uvb[0] + res.w * t.uvc[0];
-            const tv = res.u * t.uva[1] + res.v * t.uvb[1] + res.w * t.uvc[1];
+            // A hair towards the middle, so a point on the edge between two tiles reads the triangle's own one.
+            const at = (k: 0 | 1) => {
+              const [p, q, s] = [t.uva![k], t.uvb![k], t.uvc![k]];
+              return (res.u * p + res.v * q + res.w * s) * 0.9999 + ((p + q + s) / 3) * 0.0001;
+            };
+            const tu = at(0), tv = at(1);
             const [tr, tg, tb, ta] = sampleTexture(t.texture, tu, tv);
             if (ta <= 127) continue;
             r = Math.round((r * tr) / 255);
