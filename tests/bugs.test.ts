@@ -320,7 +320,7 @@ describe("parseGlb", () => {
   it("shows the emissive colour of a lamp whose base colour is black", async () => {
     const { json, bin } = base({ POSITION: 0 }, { pbrMetallicRoughness: { baseColorFactor: [0, 0, 0, 1] }, emissiveFactor: [1, 0.5, 0] });
     const mesh = await I.parseGlb(glbOf(json, bin));
-    expect(mesh.triangles[0].color).toEqual([255, 128, 0]);
+    expect(mesh.triangles[0].color).toEqual([255, 188, 0]);
   });
 
   it("ignores texture alpha on OPAQUE materials, as glTF asks", async () => {
@@ -329,6 +329,73 @@ describe("parseGlb", () => {
     expect((await I.parseGlbToVolume(glbOf(json, bin), { resolution: 6 })).occCount).toBeGreaterThan(5);
     const mask = { ...json, materials: [{ alphaMode: "MASK", pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }] };
     expect((await I.parseGlbToVolume(glbOf(mask, bin), { resolution: 6 })).occCount).toBe(0);
+  });
+
+  it("turns linear factors and vertex colours into sRGB", async () => {
+    const { json, bin } = base({ POSITION: 0, COLOR_0: 1 }, { pbrMetallicRoughness: { baseColorFactor: [0.2158605, 1, 0, 1] } });
+    new Float32Array(bin.buffer, 36, 3).set([0.0331, 0.2158605, 1]);
+    const [tri] = (await I.parseGlb(glbOf(json, bin))).triangles;
+    expect(tri.color).toEqual([128, 255, 0]);
+    expect(tri.ca).toEqual([51, 128, 255]);
+  });
+
+  it("scales unnormalized byte colours by the whole accessor, not vertex by vertex", async () => {
+    const { json, bin } = base({ POSITION: 0, COLOR_0: 1 });
+    const bytes = Uint8Array.of(1, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0);
+    json.accessors[1] = { bufferView: 1, componentType: 5121, count: 3, type: "VEC3" };
+    Object.assign(json.bufferViews[1], { byteStride: 4 });
+    bin.set(bytes, 36);
+    const [tri] = (await I.parseGlb(glbOf(json, bin))).triangles;
+    expect([tri.ca![0] < 20, tri.cb, tri.cc]).toEqual([true, [255, 255, 255], [0, 0, 0]]);
+  });
+
+  it("reads triangle strips and fans", async () => {
+    const quad = new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]).buffer);
+    const tris = async (mode: number) => (await I.parseGlb(glbOf({
+      nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ mode, attributes: { POSITION: 0 } }] }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 4, type: "VEC3" }], bufferViews: [{ buffer: 0, byteLength: 48 }],
+    }, quad))).triangles.map(({ a, b, c }) => [a, b, c].map((p) => p[0] + 2 * p[1]).join(""));
+    expect(await tris(5)).toEqual(["012", "123"]);
+    expect(await tris(6)).toEqual(["012", "023"]);
+    expect(await tris(1)).toEqual([]);
+  });
+
+  it("takes a material without metallicFactor for metal, unless it is fully rough or textured", async () => {
+    const mat = async (pbrMetallicRoughness: object) => {
+      const { json, bin } = base({ POSITION: 0 }, { pbrMetallicRoughness });
+      return (await I.parseGlb(glbOf(json, bin))).triangles[0].material;
+    };
+    expect(await mat({ roughnessFactor: 0.1 })).toBe(P.MAT_CHROME);
+    expect(await mat({ roughnessFactor: 0.1, metallicFactor: 0 })).toBe(P.MAT_SATIN);
+    expect(await mat({})).toBe(P.MAT_MATTE);
+    expect(await mat({ roughnessFactor: 0.5, metallicRoughnessTexture: { index: 0 } })).toBe(P.MAT_MATTE);
+  });
+
+  it("uses the UV set its texture names", async () => {
+    const { json, bin } = base({ POSITION: 0, TEXCOORD_0: 1, TEXCOORD_1: 2 }, { pbrMetallicRoughness: { baseColorTexture: { index: 0, texCoord: 1 } } });
+    expect((await I.parseGlb(glbOf({ ...json, images: [] }, bin))).triangles[0].uvb).toEqual([1, 0]);
+  });
+
+  it("says so when the meshes are compressed", async () => {
+    const { json, bin } = base({ POSITION: 0 });
+    await expect(I.parseGlb(glbOf({ ...json, extensionsRequired: ["KHR_draco_mesh_compression"] }, bin))).rejects.toThrow(/Compressed/);
+  });
+});
+
+describe("voxelizeMesh textures", () => {
+  it("shows the last texel at u = 1 and v = 1, and repeats past them", () => {
+    const texture = { width: 4, height: 1, data: Uint8ClampedArray.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]) };
+    const strip = (u0: number, u1: number) => {
+      const at = (x: number, y: number): P.Vec3 => [x, y, 0];
+      const tri = (p: number[][]) => ({ a: at(p[0][0], p[0][1]), b: at(p[1][0], p[1][1]), c: at(p[2][0], p[2][1]), color: [255, 255, 255] as P.Color3, material: P.MAT_MATTE, emissive: false, texture,
+        uva: [p[0][0] ? u1 : u0, 1] as P.Vec2, uvb: [p[1][0] ? u1 : u0, 1] as P.Vec2, uvc: [p[2][0] ? u1 : u0, 1] as P.Vec2 });
+      const vol = I.voxelizeMesh({ name: "q", triangles: [tri([[0, 0], [8, 0], [8, 1]]), tri([[0, 0], [8, 1], [0, 1]])] }, { resolution: 8, colors: 0 });
+      return Array.from({ length: 8 }, (_, x) => "rgb"[[0, 1, 2].findIndex((k) => vol.rgb[x * 3 + k] === 255)]).join("");
+    };
+    expect(strip(0, 1)).toBe("rrggggbb");
+    expect(strip(1, 1)).toBe("bbbbbbbb");
+    expect(strip(0, 2)).toBe("rggbrggb");
+    expect(strip(-1, 0)).toBe("rrggggbb");
   });
 });
 
@@ -362,6 +429,32 @@ describe("parseAseprite", () => {
     const pal = newPal([[9, 8, 7, 255], [1, 2, 3, 255]]);
     expect((await I.parseAseprite(file(8, layer({ flags: 9 }), pal, cel(0, [0])))).occCount).toBe(1);
     expect((await I.parseAseprite(file(8, layer({}), pal, cel(0, [0])))).occCount).toBe(0);
+  });
+
+  it("applies layer and group opacity where the header says they are set", async () => {
+    const faint = layer({ level: 1 });
+    faint[6 + 12] = 100;
+    const half = layer({ type: 1 });
+    half[6 + 12] = 128;
+    const occ = async (flags: number, l: Uint8Array) => {
+      const f = file(32, half, l, cel(1, red));
+      f[14] = flags;
+      return (await I.parseAseprite(f)).occCount;
+    };
+    expect([await occ(0, faint), await occ(1, faint), await occ(1, layer({ level: 1 })), await occ(3, layer({ level: 1 }))]).toEqual([1, 0, 1, 1]);
+    half[6 + 12] = 100;
+    expect(await occ(3, layer({ level: 1 }))).toBe(0);
+  });
+
+  it.each([0x0011, 0x000b])("reads the oldest palette (chunk 0x%x), whose values run 0..63", async (type) => {
+    const pal = part(type, cat(u16(1), Uint8Array.of(0, 2), Uint8Array.of(0, 0, 0, 63, 32, 0)));
+    const vol = await I.parseAseprite(file(8, layer({}), pal, cel(0, [1])));
+    expect([...vol.rgb.slice(0, 3)]).toEqual([255, 130, 0]);
+  });
+
+  it("names a tilemap layer it cannot read, unless the layer is hidden", async () => {
+    await expect(I.parseAseprite(file(32, layer({}), layer({ type: 2 }), cel(0, red)))).rejects.toThrow(/'A' is a tilemap/);
+    expect((await I.parseAseprite(file(32, layer({}), layer({ type: 2, flags: 0 }), cel(0, red)))).h).toBe(1);
   });
 
   it("prefers the new palette chunk over the old one wherever it stands", async () => {
@@ -431,32 +524,6 @@ describe("createSpriteStack", () => {
       }
     });
   });
-  it("applies layer and group opacity where the header says they are set", async () => {
-    const faint = layer({ level: 1 });
-    faint[6 + 12] = 100;
-    const half = layer({ type: 1 });
-    half[6 + 12] = 128;
-    const occ = async (flags: number, l: Uint8Array) => {
-      const f = file(32, half, l, cel(1, red));
-      f[14] = flags;
-      return (await I.parseAseprite(f)).occCount;
-    };
-    expect([await occ(0, faint), await occ(1, faint), await occ(1, layer({ level: 1 })), await occ(3, layer({ level: 1 }))]).toEqual([1, 0, 1, 1]);
-    half[6 + 12] = 100;
-    expect(await occ(3, layer({ level: 1 }))).toBe(0);
-  });
-
-  it.each([0x0011, 0x000b])("reads the oldest palette (chunk 0x%x), whose values run 0..63", async (type) => {
-    const pal = part(type, cat(u16(1), Uint8Array.of(0, 2), Uint8Array.of(0, 0, 0, 63, 32, 0)));
-    const vol = await I.parseAseprite(file(8, layer({}), pal, cel(0, [1])));
-    expect([...vol.rgb.slice(0, 3)]).toEqual([255, 130, 0]);
-  });
-
-  it("names a tilemap layer it cannot read, unless the layer is hidden", async () => {
-    await expect(I.parseAseprite(file(32, layer({}), layer({ type: 2 }), cel(0, red)))).rejects.toThrow(/'A' is a tilemap/);
-    expect((await I.parseAseprite(file(32, layer({}), layer({ type: 2, flags: 0 }), cel(0, red)))).h).toBe(1);
-  });
-
 
   it("leaves browser shortcuts such as Alt+Left alone", () => mount({ interactive: true }, ({ ctrl, canvas }) => {
     for (const mod of ["altKey", "ctrlKey", "metaKey"]) {
@@ -735,7 +802,7 @@ describe("edge cases found in review", () => {
       const bin = new Uint8Array(new Float32Array(18).fill(1).buffer);
       return (await I.parseGlb(cat(i32(0x46546c67, 2, 28 + j.length + 72, j.length, 0x4e4f534a), j, i32(72, 0x004e4942), bin))).triangles.map((t) => t.color);
     };
-    expect(await colors([0.8, 0.4, 0.1], [0.8, 0.4, 0.1])).toEqual([[204, 102, 26], [204, 102, 26]]);
+    expect(await colors([0.8, 0.4, 0.1], [0.8, 0.4, 0.1])).toEqual([[231, 170, 89], [231, 170, 89]]);
     expect(await colors([0, 0, 0], [1, 0, 0])).toEqual([[255, 0, 0], [255, 0, 0]]);
   });
   it("never picks an off-screen entity for a cached one when pick IDs run out", () => {

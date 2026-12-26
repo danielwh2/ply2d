@@ -75,9 +75,14 @@ function closestPointOnTriangle(
   return { point: [px, py, pz], u, v, w, d2: dx * dx + dy * dy + dz * dz };
 }
 
+/** Repeats 0..1, where a whole number is the end of its tile: at u = 1 a texture shows its last column, not its first. */
+function wrap(t: number): number {
+  return t > -1e-6 ? Math.max(0, t - Math.max(0, Math.ceil(t - 1e-6) - 1)) : t - Math.floor(t);
+}
+
 function sampleTexture(tex: RgbaImage, u: number, v: number): [number, number, number, number] {
-  const wu = ((u % 1) + 1) % 1;
-  const wv = ((v % 1) + 1) % 1;
+  const wu = wrap(u);
+  const wv = wrap(v);
   const x = Math.min(tex.width - 1, Math.floor(wu * tex.width));
   const y = Math.min(tex.height - 1, Math.floor(wv * tex.height));
   const i = (y * tex.width + x) * 4;
