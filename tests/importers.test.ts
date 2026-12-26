@@ -220,10 +220,42 @@ describe("zero-dependency importers", () => {
     const vol = parseVox(concatBytes(hdr, main), { name: "mini" });
 
     expect(vol.occCount).toBe(2);
-    expect(vol.mat[0]).toBe(MAT_GLASS);
+    // MagicaVoxel's front row, y = 0, is the row nearest the camera, y = 2, in a volume.
+    const front = 2 * 3;
+    expect(vol.mat[front]).toBe(MAT_GLASS);
     expect(vol.emi[2 * 9 + 1 * 3 + 2]).toBe(1);
-    expect([vol.rgb[0], vol.rgb[1], vol.rgb[2]]).toEqual([10, 200, 30]);
+    expect(Array.from(vol.rgb.subarray(front * 3, front * 3 + 3))).toEqual([10, 200, 30]);
     expect(vol.vNorm).not.toBeNull();
+  });
+
+  it("shares linked image pixels without borrowing the source cel position or opacity", async () => {
+    const first = await buildAsepriteFixture();
+    const linked = (x: number, alpha: number, source: number) => {
+      const data = new Uint8Array(40);
+      const dv = new DataView(data.buffer);
+      dv.setUint32(0, data.length, true);
+      dv.setUint16(4, 0xf1fa, true);
+      dv.setUint16(6, 1, true);
+      dv.setUint32(12, 1, true);
+      dv.setUint32(16, 24, true);
+      dv.setUint16(20, 0x2005, true);
+      dv.setInt16(24, x, true);
+      data[28] = alpha;
+      dv.setUint16(29, 1, true);
+      dv.setUint16(38, source, true);
+      return data;
+    };
+    const bytes = concatBytes(first, linked(1, 255, 0), linked(0, 0, 0));
+    const header = new DataView(bytes.buffer);
+    header.setUint32(0, bytes.length, true);
+    header.setUint16(6, 3, true);
+    const occupancy = async (frame: number) => Array.from((await parseAseprite(bytes, { frame })).occ.slice(0, 4));
+    expect(await occupancy(0)).toEqual([1, 0, 0, 0]);
+    expect(await occupancy(1)).toEqual([0, 1, 0, 0]);
+    expect(await occupancy(2)).toEqual([0, 0, 0, 0]);
+    header.setUint16(first.length + 38, 9, true);
+    // Unresolved links still leave an empty slice, as in the original importer.
+    expect(await occupancy(1)).toEqual([0, 0, 0, 0]);
   });
 
   it("parses Aseprite files with raw + zlib-compressed cels and skips hidden layers", async () => {

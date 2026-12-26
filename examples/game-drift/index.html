@@ -64,8 +64,13 @@
       const keys = new Set();
       let vx = 0, vy = 0;
 
-      addEventListener("keydown", (e) => keys.add(e.code));
+      addEventListener("keydown", (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.code.startsWith("Arrow") || e.code === "Space") e.preventDefault(); // these scroll the page
+        keys.add(e.code);
+      });
       addEventListener("keyup", (e) => keys.delete(e.code));
+      addEventListener("blur", () => keys.clear());
 
       const loop = createLoop(
         (dt) => {

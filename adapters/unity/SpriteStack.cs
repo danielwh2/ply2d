@@ -93,9 +93,11 @@ namespace Ply2D
             set => yawDegrees = value * Mathf.Rad2Deg;
         }
 
+        private void Awake() => _capturedInitial = false;
+
         private void OnEnable()
         {
-            if (!_capturedInitial || Application.isPlaying)
+            if (!_capturedInitial)
             {
                 _initialYawDegrees = yawDegrees;
                 _capturedInitial = true;
@@ -194,7 +196,7 @@ namespace Ply2D
                 sprite.hideFlags = HideFlags.DontSave;
                 _createdSprites[z] = sprite;
 
-                if (shadow)
+                if (shadow && z % ShadowStride(count) == 0)
                 {
                     var sPivot = CreateLayer(ShadowPivotPrefix + z, $"Shadow_{z}", sprite, out var sLayer, out var sSr);
                     _shadowPivots[z] = sPivot;
@@ -216,6 +218,9 @@ namespace Ply2D
             _builtShadow = shadow;
             ApplyTransform();
         }
+
+        /// <summary>Every how many slices one casts a shadow: past 16 layers each would be too faint for 8-bit colour.</summary>
+        private static int ShadowStride(int count) => Mathf.CeilToInt(count / 16f);
 
         private Transform CreateLayer(string pivotName, string layerName, Sprite sprite, out Transform layer, out SpriteRenderer sr)
         {
@@ -320,10 +325,13 @@ namespace Ply2D
             int count = _sliceLayers.Length;
             float totalSpread = Mathf.Max(0.1f, spread + _spreadOffset);
             float liftUnit = (spacing * totalSpread) / Mathf.Max(1f, pixelsPerUnit);
-            var rot = Quaternion.Euler(0f, 0f, yawDegrees);
+            var rot = Quaternion.Euler(0f, 0f, -yawDegrees); // Unity's y points up, ply2d's down
             var scale = new Vector3(1f, squash, 1f);
             int sliceOrderBase = _shadowRenderers != null ? baseSortingOrder + count : baseSortingOrder;
             float denom = Mathf.Max(1, count - 1);
+            // The shadow layers overlap, so each gets the share that adds up to the requested opacity.
+            var layerShadow = shadowColor;
+            layerShadow.a = 1f - Mathf.Pow(1f - Mathf.Clamp01(shadowColor.a), 1f / Mathf.Ceil(count / (float)ShadowStride(count)));
 
             for (int z = 0; z < count; z++)
             {
@@ -334,7 +342,7 @@ namespace Ply2D
                     _shadowPivots[z].localScale = scale;
                     _shadowLayers[z].localRotation = rot;
                     var sSr = _shadowRenderers[z];
-                    sSr.color = shadowColor;
+                    sSr.color = layerShadow;
                     sSr.sortingLayerName = sortingLayerName;
                     sSr.sortingOrder = baseSortingOrder + z;
                 }

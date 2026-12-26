@@ -67,6 +67,8 @@ export function parseColor(input: ColorInput): number {
 }
 
 export function wrapAngle(a: number): number {
+  // Stepping by 2π takes forever on a huge angle and never ends on an infinite one.
+  if (!(Math.abs(a) < 1e4)) a %= Math.PI * 2;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
@@ -78,6 +80,13 @@ export function wrapAngleDiff(target: number, cur: number): number {
 
 export function dampedSpring(x: number, v: number, target: number, dt: number, freq: number, zeta: number): [number, number] {
   const w = 2 * Math.PI * freq;
+  // One step this long would overshoot further every time (below about 22 fps at 3.2 Hz), so take shorter ones.
+  const k = w * dt;
+  if (k > 0 && k < Infinity && k * (k + 4 * zeta) >= 4) {
+    const n = Math.min(1000, Math.ceil(k * (1 + 2 * zeta)));
+    for (let i = 0; i < n; i++) [x, v] = dampedSpring(x, v, target, dt / n, freq, zeta);
+    return [x, v];
+  }
   const a = w * w * (target - x) - 2 * zeta * w * v;
   const vn = v + a * dt;
   return [x + vn * dt, vn];

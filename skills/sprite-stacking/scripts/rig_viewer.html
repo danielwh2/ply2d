@@ -127,7 +127,7 @@
     <output id="yawOut">28°</output>
   </label>
   <label class="ctrl">Pitch
-    <input id="pitchRange" type="range" min="-35" max="65" step="1" value="32" />
+    <input id="pitchRange" type="range" min="13" max="65" step="1" value="32" />
     <output id="pitchOut">32°</output>
   </label>
   <label class="ctrl">Light
@@ -565,9 +565,9 @@ function render(nowSec) {
   emiBuf.fill(0);
 
   const yaw = (state.yaw * Math.PI) / 180;
-  const pitchRad = (clamp(state.pitch, -35, 65) * Math.PI) / 180;
-  const squash = clamp(Math.sin(Math.max(0.18, pitchRad)), 0.22, 0.96);
-  const lift = clamp(Math.cos(Math.max(0.05, pitchRad)), 0.25, 1.0);
+  const pitchRad = (clamp(state.pitch, 13, 65) * Math.PI) / 180;
+  const squash = Math.sin(pitchRad);
+  const lift = Math.cos(pitchRad);
   const sinE = squash, cosE = lift;
 
   const ct = Math.cos(yaw), st = Math.sin(yaw);
@@ -648,7 +648,7 @@ function render(nowSec) {
     const detXZ = M[0] * (M[5] * squash - M[8] * lift) - M[2] * (M[3] * squash - M[6] * lift);
     const detYZ = M[1] * (M[5] * squash - M[8] * lift) - M[2] * (M[4] * squash - M[7] * lift);
 
-    const useXY = isSpread || (Math.abs(detXY) >= Math.abs(detXZ) && Math.abs(detXY) >= Math.abs(detYZ) && Math.abs(detXY) >= 0.16);
+    const useXY = (isSpread && Math.abs(detXY) >= 0.08) || (Math.abs(detXY) >= Math.abs(detXZ) && Math.abs(detXY) >= Math.abs(detYZ) && Math.abs(detXY) >= 0.16);
     const useXZ = !useXY && Math.abs(detXZ) >= Math.abs(detYZ) && Math.abs(detXZ) >= 0.16;
     const useYZ = !useXY && !useXZ && Math.abs(detYZ) >= 0.16;
 
@@ -864,19 +864,21 @@ function render(nowSec) {
 // Drag-to-orbit 3D + wheel zoom + keyboard Space
 let drag = null;
 stageEl.addEventListener("pointerdown", (e) => {
+  if (drag && stageEl.hasPointerCapture(drag.id)) return; // a second finger must not take the drag over
   stageEl.setPointerCapture(e.pointerId);
-  drag = { x: e.clientX, y: e.clientY, yaw: state.yaw, pitch: state.pitch };
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: state.yaw, pitch: state.pitch };
   state.spinning = false;
   els.spin.setAttribute("aria-pressed", "false");
 });
 stageEl.addEventListener("pointermove", (e) => {
-  if (!drag) return;
-  state.yaw = ((drag.yaw + (e.clientX - drag.x) * 0.55 + 540) % 360) - 180;
-  state.pitch = clamp(drag.pitch + (e.clientY - drag.y) * 0.45, -35, 65);
+  if (drag?.id !== e.pointerId) return;
+  state.yaw = (((drag.yaw + (e.clientX - drag.x) * 0.55 + 180) % 360) + 360) % 360 - 180;
+  state.pitch = clamp(drag.pitch + (e.clientY - drag.y) * 0.45, 13, 65);
   els.yaw.value = Math.round(state.yaw); els.yawOut.textContent = `${Math.round(state.yaw)}°`;
   els.pitch.value = Math.round(state.pitch); els.pitchOut.textContent = `${Math.round(state.pitch)}°`;
 });
-stageEl.addEventListener("pointerup", () => { drag = null; });
+stageEl.addEventListener("pointerup", (e) => { if (drag?.id === e.pointerId) drag = null; });
+stageEl.addEventListener("pointercancel", (e) => { if (drag?.id === e.pointerId) drag = null; });
 stageEl.addEventListener("wheel", (e) => {
   e.preventDefault();
   state.scale = clamp(state.scale + (e.deltaY < 0 ? 1 : -1), 1, 8);

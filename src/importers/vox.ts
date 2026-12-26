@@ -119,10 +119,11 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
   const matMap = new Map<number, { material: MaterialId; emissive: boolean }>();
 
   type Node =
-    | { kind: "trn"; child: number; t: Vec3; r: [Vec3, Vec3, Vec3]; hidden: boolean }
+    | { kind: "trn"; child: number; layer: number; t: Vec3; r: [Vec3, Vec3, Vec3]; hidden: boolean }
     | { kind: "grp"; children: number[] }
     | { kind: "shp"; modelIds: number[] };
   const nodes = new Map<number, Node>();
+  const hiddenLayers = new Set<number>();
   const idRot: [Vec3, Vec3, Vec3] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
   const walk = (start: number, end: number) => {
@@ -154,16 +155,18 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
         const kind = props._type || "_diffuse";
         const emit = Number(props._emit || 0);
         const metal = Number(props._metal || 0);
-        const rough = props._rough !== undefined ? Number(props._rough) : 0.5;
+        const rough = props._rough !== undefined ? Number(props._rough) : 0.1;
         let material: MaterialId = MAT_MATTE;
         if (kind === "_glass") material = MAT_GLASS;
         else if (kind === "_metal" || metal >= 0.45) material = rough < 0.35 ? MAT_CHROME : MAT_SATIN;
-        else if (rough < 0.3) material = MAT_SATIN;
+        // MagicaVoxel writes `_rough 0.1` on every plain diffuse colour, where it has no effect.
+        else if (kind !== "_diffuse" && rough < 0.3) material = MAT_SATIN;
         matMap.set(matId, { material, emissive: kind === "_emit" || emit >= 0.1 });
       } else if (id === "nTRN" && contentLen >= 28) {
         const nodeId = dv.getInt32(cStart, true);
         const [attrs, afterAttrs] = readDict(bytes, dv, cStart + 4);
         const child = dv.getInt32(afterAttrs, true);
+        const layer = dv.getInt32(afterAttrs + 8, true);
         const numFrames = dv.getInt32(afterAttrs + 12, true);
         let t: Vec3 = [0, 0, 0];
         let r = idRot;
@@ -178,7 +181,10 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
             if (Number.isInteger(rb)) r = decodeVoxRotation(rb);
           }
         }
-        nodes.set(nodeId, { kind: "trn", child, t, r, hidden: attrs._hidden === "1" });
+        nodes.set(nodeId, { kind: "trn", child, layer, t, r, hidden: attrs._hidden === "1" });
+      } else if (id === "LAYR" && contentLen >= 8) {
+        const [attrs] = readDict(bytes, dv, cStart + 4);
+        if (attrs._hidden === "1") hiddenLayers.add(dv.getInt32(cStart, true));
       } else if (id === "nGRP" && contentLen >= 12) {
         const nodeId = dv.getInt32(cStart, true);
         const [, afterAttrs] = readDict(bytes, dv, cStart + 4);
@@ -213,7 +219,9 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
     return [p & 255, (p >>> 8) & 255, (p >>> 16) & 255];
   };
 
-  if (opts.modelIndex !== undefined || (models.length === 1 && !nodes.has(0))) {
+  // MagicaVoxel's front faces -y and a volume's faces +y, so y is flipped below.
+  // Without a scene graph several models are animation frames, so show the first.
+  if (opts.modelIndex !== undefined || !nodes.has(0)) {
     const idx = opts.modelIndex ?? 0;
     const m = models[idx];
     if (!m) throw new RangeError(`.vox modelIndex ${idx} out of range (found ${models.length})`);
@@ -222,7 +230,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
     for (let i = 0; i + 3 < m.voxels.length; i += 4) {
       const ci = m.voxels[i + 3];
       const info = matMap.get(ci);
-      vb.set(m.voxels[i], m.voxels[i + 1], m.voxels[i + 2], colorOf(ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
+      vb.set(m.voxels[i], sy - 1 - m.voxels[i + 1], m.voxels[i + 2], colorOf(ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
     }
     return vb.build({ normals: opts.normals ?? true });
   }
@@ -236,7 +244,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
     const node = nodes.get(nodeId);
     if (!node) return;
     if (node.kind === "trn") {
-      if (node.hidden) return;
+      if (node.hidden || hiddenLayers.has(node.layer)) return;
       const rt = applyRot(curR, node.t);
       visit(node.child, mulRot(curR, node.r), [curT[0] + rt[0], curT[1] + rt[1], curT[2] + rt[2]], depth + 1);
     } else if (node.kind === "grp") {
@@ -245,14 +253,15 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
       const mid = node.modelIds[0];
       const m = models[mid];
       if (!m) return;
-      const hx = Math.floor(m.size[0] / 2);
-      const hy = Math.floor(m.size[1] / 2);
-      const hz = Math.floor(m.size[2] / 2);
+      // Turn voxel centres, not corners, about MagicaVoxel's pivot: the corner at half the size, rounded down.
+      const hx = Math.floor(m.size[0] / 2) - 0.5;
+      const hy = Math.floor(m.size[1] / 2) - 0.5;
+      const hz = Math.floor(m.size[2] / 2) - 0.5;
       for (let i = 0; i + 3 < m.voxels.length; i += 4) {
         const rv = applyRot(curR, [m.voxels[i] - hx, m.voxels[i + 1] - hy, m.voxels[i + 2] - hz]);
-        const wx = Math.round(curT[0] + rv[0]);
-        const wy = Math.round(curT[1] + rv[1]);
-        const wz = Math.round(curT[2] + rv[2]);
+        const wx = Math.floor(curT[0] + rv[0]);
+        const wy = Math.floor(curT[1] + rv[1]);
+        const wz = Math.floor(curT[2] + rv[2]);
         placed.push({ x: wx, y: wy, z: wz, ci: m.voxels[i + 3] });
         if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
         if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
@@ -273,7 +282,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
   const vb = createVolume(w, l, h, { name: opts.name ?? "vox" });
   for (const p of placed) {
     const info = matMap.get(p.ci);
-    vb.set(p.x - minX, p.y - minY, p.z - minZ, colorOf(p.ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
+    vb.set(p.x - minX, maxY - p.y, p.z - minZ, colorOf(p.ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
   }
   return vb.build({ normals: opts.normals ?? true });
 }

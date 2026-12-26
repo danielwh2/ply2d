@@ -6,6 +6,7 @@ import type {
   Light,
   OutlineOptions,
   ShadowInstance,
+  SpanSprite,
   Stage,
   TurntableCache,
   Vec2,
@@ -57,12 +58,19 @@ export function createCamera({
   followZeta = 0.92,
   bounds = null,
 }: CameraOptions = {}): Camera2D {
-  const elev = Math.asin(clamp(squash, 0.2, 1.0));
-  const sinE = Math.sin(elev);
-  const cosE = Math.cos(elev);
+  let curSquash = squash;
+  const elevation = () => Math.asin(clamp(curSquash, 0.2, 1.0));
 
   const cam: Camera2D = {
-    x, y, vx: 0, vy: 0, squash, lift, sinE, cosE, bounds,
+    x, y, vx: 0, vy: 0, lift, bounds,
+    sinE: Math.sin(elevation()),
+    cosE: Math.cos(elevation()),
+    get squash() { return curSquash; },
+    set squash(v) {
+      curSquash = v;
+      cam.sinE = Math.sin(elevation());
+      cam.cosE = Math.cos(elevation());
+    },
     quantizedOrigin(aw, ah, scale) {
       const sy = cam.y * cam.squash;
       const ix = Math.floor(cam.x);
@@ -93,8 +101,10 @@ export function createCamera({
       [cam.x, cam.vx] = dampedSpring(cam.x, cam.vx, targetX, dt, followFreq, followZeta);
       [cam.y, cam.vy] = dampedSpring(cam.y, cam.vy, targetY, dt, followFreq, followZeta);
       if (cam.bounds) {
-        cam.x = clamp(cam.x, cam.bounds.minX, cam.bounds.maxX);
-        cam.y = clamp(cam.y, cam.bounds.minY, cam.bounds.maxY);
+        const bx = clamp(cam.x, cam.bounds.minX, cam.bounds.maxX);
+        const by = clamp(cam.y, cam.bounds.minY, cam.bounds.maxY);
+        if (bx !== cam.x) { cam.x = bx; cam.vx = 0; }
+        if (by !== cam.y) { cam.y = by; cam.vy = 0; }
       }
     },
     snap(targetX, targetY) {
@@ -118,6 +128,7 @@ export interface SceneEntityInput {
   pitch?: number;
   roll?: number;
   radius?: number;
+  /** Ground shadow of a live entity. A `cache` holds its own: call `drawProjectedShadow` in its `renderFn`. */
   shadow?: boolean;
   visible?: boolean;
   swayX?: number;
@@ -128,7 +139,11 @@ export interface SceneEntityInput {
 
 export interface SceneEntity {
   id: string;
-  /** Numeric part ID written into `stage.idBuf` (1..511) for pixel-exact picking. */
+  /**
+   * Part ID that `stage.idBuf` holds where the entity is drawn live, for pixel-exact picking (1..510).
+   * Entities added while all of those are taken share 511, and `scene.pick` finds them only while they
+   * are drawn from a `cache`.
+   */
   pickId: number;
   volume?: Volume;
   cache?: TurntableCache;
@@ -145,6 +160,25 @@ export interface SceneEntity {
   swayY: number;
   sliceSpread: number;
   data: Record<string, unknown>;
+}
+
+interface DrawnSprite {
+  entity: SceneEntity;
+  sprite: SpanSprite;
+  x: number;
+  y: number;
+  depth: number;
+}
+
+/** Relative depth of a cached sprite at a pixel from its anchor, or null where it is transparent. */
+function spriteDepthAt({ runCount, runs, dz, minDx, maxDx, minDy, maxDy }: SpanSprite, dx: number, dy: number): number | null {
+  if (dx < minDx || dx > maxDx || dy < minDy || dy > maxDy) return null;
+  for (let r = 0, off = 0; r < runCount; r++) {
+    const x0 = runs[r * 3 + 1], len = runs[r * 3 + 2];
+    if (runs[r * 3] === dy && dx >= x0 && dx < x0 + len) return dz[off + dx - x0];
+    off += len;
+  }
+  return null;
 }
 
 export interface SceneOptions {
@@ -177,6 +211,9 @@ export interface Scene {
   resize(aw: number, ah: number): void;
 }
 
+/** Pick ID of every entity past the 510th, never handed back by `pick`. The outline needs some ID there. */
+const SHARED_PICK_ID = 511;
+
 export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Scene {
   const squash = opts.squash ?? 0.68;
   const lift = opts.lift ?? 1.0;
@@ -186,19 +223,37 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   const entities = new Map<string, SceneEntity>();
   const byPickId = new Map<number, SceneEntity>();
   let nextPickId = 1;
+  // Cached sprites leave no IDs behind, which keeps their blit fast. pick() looks them up here instead.
+  let drawnSprites: DrawnSprite[] = [];
+  let spritesHaveDepth = false;
 
   const allocPickId = (): number => {
-    for (let tries = 0; tries < 511; tries++) {
+    for (let tries = 0; tries < SHARED_PICK_ID - 1; tries++) {
       const candidate = nextPickId;
-      nextPickId = nextPickId >= 511 ? 1 : nextPickId + 1;
+      nextPickId = nextPickId >= SHARED_PICK_ID - 1 ? 1 : nextPickId + 1;
       if (!byPickId.has(candidate)) return candidate;
     }
-    return 1;
+    return SHARED_PICK_ID;
+  };
+
+  const pickSprite = (x: number, y: number): SceneEntity | null => {
+    const i = y * stage.aw + x, z = stage.zBuf[i];
+    // A sprite with depth clears the ID below it, and one without depth lies below all that has some.
+    if (spritesHaveDepth ? stage.idBuf[i] !== 0 : z > -1e8) return null;
+    // Replay the blits at this pixel: rounding to the float32 depth buffer decides between equal depths.
+    let top: SceneEntity | null = null, topZ = -1e9;
+    for (const s of drawnSprites) {
+      const dz = spriteDepthAt(s.sprite, x - s.x, y - s.y);
+      if (dz === null || (spritesHaveDepth && !(s.depth + dz > topZ))) continue;
+      top = s.entity;
+      topZ = Math.fround(s.depth + dz);
+    }
+    return spritesHaveDepth && topZ !== z ? null : top;
   };
 
   const scene: Scene = {
     get stage() { return stage; },
-    set stage(s: Stage) { stage = s; },
+    set stage(s: Stage) { stage = s; drawnSprites = []; },
     camera,
     light,
     background: opts.background ?? packRgba(244, 242, 236),
@@ -232,14 +287,14 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         data: input.data ? { ...input.data } : {},
       };
       entities.set(entity.id, entity);
-      byPickId.set(pickId, entity);
+      if (pickId !== SHARED_PICK_ID) byPickId.set(pickId, entity);
       return entity;
     },
     remove(id) {
       const e = entities.get(id);
       if (!e) return false;
       entities.delete(id);
-      byPickId.delete(e.pickId);
+      if (byPickId.get(e.pickId) === e) byPickId.delete(e.pickId);
       return true;
     },
     get(id) { return entities.get(id); },
@@ -250,14 +305,19 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       nextPickId = 1;
     },
     pick(artX, artY) {
-      const hit = stage.pick(artX, artY);
-      if (!hit) return null;
-      return byPickId.get(hit.partId) ?? null;
+      const x = Math.floor(artX), y = Math.floor(artY);
+      if (!(x >= 0 && y >= 0 && x < stage.aw && y < stage.ah)) return null;
+      const sprite = pickSprite(x, y);
+      if (sprite) return entities.get(sprite.id) === sprite ? sprite : null;
+      const hit = stage.pick(x, y);
+      return (hit && byPickId.get(hit.partId)) ?? null;
     },
     render({ scale = 1, onBeforeEntities, onAfterOutlines } = {}) {
       const q = camera.quantizedOrigin(stage.aw, stage.ah, scale);
       stage.clear(scene.background);
       if (onBeforeEntities) onBeforeEntities(stage, q.originX, q.originY);
+      // Terrain drawn above has depth of its own, which can hide a sprite.
+      const hasTerrain = stage._dirtyAll || stage.dirtyX0 <= stage.dirtyX1;
 
       const shadowList: ShadowInstance[] = [];
       const liveList: Array<{ entity: SceneEntity; vol: Volume; M: ReturnType<typeof rotZXY>; bx: number; by: number; bz: number }> = [];
@@ -265,7 +325,8 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
 
       for (const e of entities.values()) {
         if (!e.visible) continue;
-        if (e.cache && Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02) {
+        // Without a volume the cache is all there is to draw, in whatever pose.
+        if (e.cache && (!e.volume || (Math.abs(e.pitch) < 1e-4 && Math.abs(e.roll) < 1e-4 && e.sliceSpread <= 1.01 && e.sliceSpread >= 0.95 && Math.abs(e.swayX) < 0.02 && Math.abs(e.swayY) < 0.02))) {
           cachedList.push(e);
           continue;
         }
@@ -289,7 +350,9 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
         originY: q.originY,
         squash: camera.squash,
         lift: camera.lift,
-        light: scene.light,
+        light: scene.light.sinE === camera.sinE && scene.light.cosE === camera.cosE
+          ? scene.light
+          : { ...scene.light, sinE: camera.sinE, cosE: camera.cosE },
         planeHysteresis: scene.planeHysteresis,
       };
       for (const item of liveList) {
@@ -303,15 +366,18 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       }
       if (scene.outline) applyOutlines(stage, scene.outlineOpts);
 
+      drawnSprites = [];
+      spritesHaveDepth = hasTerrain || liveList.length > 0;
       if (cachedList.length > 0) {
         cachedList.sort((a, b) => camera.depthOf(a.y, a.z) - camera.depthOf(b.y, b.z));
-        const hasLive = liveList.length > 0;
         for (const e of cachedList) {
           if (!e.cache) continue;
           const sp = e.cache.get(e.yaw);
-          const sx = q.originX + e.x;
-          const sy = q.originY + e.y * camera.squash - e.z * camera.lift;
-          blitCachedSprite(stage, sp, sx, sy, camera.depthOf(e.y, e.z), { ignoreZ: !hasLive });
+          const x = Math.round(q.originX + e.x);
+          const y = Math.round(q.originY + e.y * camera.squash - e.z * camera.lift);
+          const depth = camera.depthOf(e.y, e.z);
+          blitCachedSprite(stage, sp, x, y, depth, { ignoreZ: !spritesHaveDepth });
+          drawnSprites.push({ entity: e, sprite: sp, x, y, depth });
         }
       }
       if (onAfterOutlines) onAfterOutlines(stage, q.originX, q.originY);
@@ -320,6 +386,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
     resize(newAw, newAh) {
       if (newAw === stage.aw && newAh === stage.ah) return;
       stage = createStage(newAw, newAh);
+      drawnSprites = [];
     },
   };
   return scene;
@@ -346,9 +413,10 @@ export function resolveOverlaps2D(
         const d2 = dx * dx + dy * dy;
         if (d2 >= minD * minD) continue;
         contacts++;
-        const d = Math.sqrt(d2) || 1e-4;
-        const push = (minD - d) / d;
-        const px = dx * push;
+        const d = Math.sqrt(d2);
+        // Bodies on the same point have no direction to part in, so part them along x.
+        const push = d > 0 ? (minD - d) / d : 0;
+        const px = d > 0 ? dx * push : minD;
         const py = (dy * push) / squash;
         if (a.fixed) {
           b.x += px; b.y += py;
@@ -380,18 +448,26 @@ export function createLoop(
   onRender: (alpha: number, elapsed: number) => void,
   { fixedDt = 1 / 60, maxFrameDt = 0.1 }: { fixedDt?: number; maxFrameDt?: number } = {},
 ): FixedLoop {
+  if (!(fixedDt > 1e-6)) throw new RangeError(`createLoop fixedDt must be a positive number of seconds, got ${fixedDt}`);
   let rafId = 0;
   let running = false;
   let lastMs = 0;
   let accum = 0;
   let elapsed = 0;
+  // Bumped by every stop(), so a frame can tell that a callback stopped (or restarted) the loop.
+  let run = 0;
 
   const advance = (frameDt: number) => {
     accum += clamp(frameDt, 0, maxFrameDt);
+    const current = run;
     while (accum >= fixedDt - 1e-9) {
       elapsed += fixedDt;
-      onTick(fixedDt, elapsed);
       accum -= fixedDt;
+      onTick(fixedDt, elapsed);
+      if (run !== current) {
+        accum = Math.max(0, accum) % fixedDt;
+        break;
+      }
     }
     onRender(clamp(accum / fixedDt, 0, 1), elapsed);
   };
@@ -400,7 +476,9 @@ export function createLoop(
     if (!running) return;
     const dt = lastMs === 0 ? fixedDt : (nowMs - lastMs) / 1000;
     lastMs = nowMs;
+    const current = run;
     advance(dt);
+    if (run !== current) return;
     rafId = globalThis.requestAnimationFrame(frame);
   };
 
@@ -415,6 +493,7 @@ export function createLoop(
     stop() {
       if (!running) return;
       running = false;
+      run++;
       if (typeof globalThis.cancelAnimationFrame === "function") {
         globalThis.cancelAnimationFrame(rafId);
       }

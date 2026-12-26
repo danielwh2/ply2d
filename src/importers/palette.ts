@@ -25,7 +25,7 @@ export function quantizeRgb(colors: Color3[], maxColors: number): Color3[] {
     b: Math.round(c.b / c.w),
     w: c.w,
   }));
-  if (unique.length <= maxColors) return colors;
+  if (new Set(colors.map(([r, g, b]) => (r << 16) | (g << 8) | b)).size <= maxColors) return colors;
 
   type Entry = { r: number; g: number; b: number; w: number };
   type Box = { items: Entry[]; range: number; axis: 0 | 1 | 2; weight: number };

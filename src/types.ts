@@ -81,6 +81,7 @@ export interface Volume {
 
 export interface StagePickResult {
   partId: number;
+  /** Slice that was hit while the volume was spread, counted modulo 128. Always 0 without spread. */
   sliceId: number;
   rawId: number;
   depth: number;
@@ -90,7 +91,10 @@ export interface StagePickResult {
 }
 
 export interface CompositeStageOptions {
-  /** Skip occlusion checks against cells already carrying this exact raw ID (avoids self-culling when scaled < 1). */
+  /**
+   * Raw ID (`partId << 7`) written for every visible source pixel in place of its own. Cells that already carry it are
+   * depth-tested even with `depthTest: false`, so an actor composited part by part sorts against itself.
+   */
   selfId?: number;
   /** Write visible solid source depths/IDs back into the destination stage. */
   writeDepth?: boolean;
@@ -339,6 +343,7 @@ export interface GaitController {
   fy: Float64Array;
   fz: Float64Array;
   active: Uint8Array;
+  /** Every footfall since `reset()`, oldest first. In a long run, empty it with `stepEvents.length = 0` once read. */
   stepEvents: GaitStepEvent[];
 }
 

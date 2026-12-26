@@ -36,6 +36,18 @@ function resizeNearest(img: RgbaImage, nw: number, nh: number): RgbaImage {
   return { width: nw, height: nh, data: out };
 }
 
+function mirrorX(img: RgbaImage): RgbaImage {
+  const { width, height } = img;
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const si = (y * width + width - 1 - x) * 4;
+      out.set(img.data.subarray(si, si + 4), (y * width + x) * 4);
+    }
+  }
+  return { width, height, data: out };
+}
+
 function edgeColor(img: RgbaImage, row: number, i: number): Color3 | null {
   let first = -1, last = -1;
   for (let x = 0; x < img.width; x++) {
@@ -52,7 +64,9 @@ function edgeColor(img: RgbaImage, row: number, i: number): Color3 | null {
 
 /**
  * Carve four orthographic pixel-art views (`top`, `side`, `front`, `back`) into a 3D `Volume`
- * via visual-hull intersection (`z = 0` on the ground), with optional lathe rounding and beveling.
+ * via visual-hull intersection (`z = 0` on the ground). `top` has its front pointing down, `side` has its
+ * front pointing left, and `back` is seen from behind, as in `views_to_slices.py`. Lathe rounding and
+ * beveling are optional.
  */
 export function carveFourViews(views: FourViews, opts: CarveOptions = {}): Volume {
   const W = views.top.width;
@@ -60,9 +74,10 @@ export function carveFourViews(views: FourViews, opts: CarveOptions = {}): Volum
   const H = views.side.height;
   if (W <= 0 || L <= 0 || H <= 0) throw new RangeError("View images must have positive dimensions");
   const top = views.top;
-  const side = resizeNearest(views.side, L, H);
+  // SIDE has its front on the left and BACK is seen from behind, so both run against the volume's axes.
+  const side = mirrorX(resizeNearest(views.side, L, H));
   const front = resizeNearest(views.front, W, H);
-  const back = resizeNearest(views.back, W, H);
+  const back = mirrorX(resizeNearest(views.back, W, H));
 
   const strideZ = L * W;
   let occ = new Uint8Array(H * strideZ);

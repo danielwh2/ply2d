@@ -36,6 +36,7 @@ var smootherstep = (x) => {
 };
 var packRgba = (r, g, b, a = 255) => ((a & 255) << 24 | (b & 255) << 16 | (g & 255) << 8 | r & 255) >>> 0;
 function wrapAngle(a) {
+  if (!(Math.abs(a) < 1e4)) a %= Math.PI * 2;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
@@ -45,6 +46,12 @@ function wrapAngleDiff(target, cur) {
 }
 function dampedSpring(x, v, target, dt, freq, zeta) {
   const w = 2 * Math.PI * freq;
+  const k = w * dt;
+  if (k > 0 && k < Infinity && k * (k + 4 * zeta) >= 4) {
+    const n = Math.min(1e3, Math.ceil(k * (1 + 2 * zeta)));
+    for (let i = 0; i < n; i++) [x, v] = dampedSpring(x, v, target, dt / n, freq, zeta);
+    return [x, v];
+  }
   const a = w * w * (target - x) - 2 * zeta * w * v;
   const vn = v + a * dt;
   return [x + vn * dt, vn];
@@ -116,7 +123,7 @@ function createStage(aw, ah) {
   }
   const n = aw * ah;
   const buf32 = new Uint32Array(n);
-  const zBuf = new Float32Array(n);
+  const zBuf = new Float32Array(n).fill(-1e9);
   const idBuf = new Uint16Array(n);
   const shBuf = new Uint8Array(n);
   const emiBuf = new Uint8Array(n);
@@ -180,8 +187,8 @@ function createStage(aw, ah) {
       stage._dirtyAll = false;
     },
     setPixel(x, y, col, depth, rawId = 0, emissive = 0) {
-      const ix = x | 0, iy = y | 0;
-      if (ix < 0 || ix >= aw || iy < 0 || iy >= ah) return false;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      if (!(ix >= 0 && ix < aw && iy >= 0 && iy < ah)) return false;
       const i = iy * aw + ix;
       if (!(depth > zBuf[i])) return false;
       zBuf[i] = depth;
@@ -196,7 +203,7 @@ function createStage(aw, ah) {
     },
     pick(x, y) {
       const ix = Math.floor(x), iy = Math.floor(y);
-      if (ix < 0 || ix >= aw || iy < 0 || iy >= ah) return null;
+      if (!(ix >= 0 && ix < aw && iy >= 0 && iy < ah)) return null;
       const i = iy * aw + ix;
       const rawId = idBuf[i];
       if (rawId === 0) return null;
@@ -854,14 +861,15 @@ function drawVolumeInverse(stage, vol, inst, ctx) {
     swayPow = 1.85
   } = inst;
   const { originX, originY, squash = 0.68, lift = 1, light, shadeFn = defaultShadeVoxel, planeHysteresis = 0 } = ctx;
-  const isSpread = sliceSpread > 1.05;
+  const isSpread = sliceSpread > 1.05 || sliceSpread < 0.95;
   const hasSway = Math.abs(swayX) > 0.02 || Math.abs(swayY) > 0.02;
   const detXY = M[0] * (M[4] * squash - M[7] * lift) - M[1] * (M[3] * squash - M[6] * lift);
   const detXZ = M[0] * (M[5] * squash - M[8] * lift) - M[2] * (M[3] * squash - M[6] * lift);
   const detYZ = M[1] * (M[5] * squash - M[8] * lift) - M[2] * (M[4] * squash - M[7] * lift);
   const aXY = Math.abs(detXY), aXZ = Math.abs(detXZ), aYZ = Math.abs(detYZ);
   const preferXY = planeHysteresis > 0 && aXY >= planeHysteresis;
-  if (isSpread || hasSway || preferXY || aXY >= aXZ && aXY >= aYZ && aXY >= 0.16) {
+  const forceXY = (isSpread || hasSway || preferXY) && aXY >= 0.08;
+  if (forceXY || aXY >= aXZ && aXY >= aYZ && aXY >= 0.16) {
     const zStep = !isSpread && (preferXY || Math.abs(M[2]) > 0.3 || Math.abs(M[5] * squash - M[8] * lift) > 0.94) ? 0.5 : 1;
     rasterSlicePlane(
       stage,
@@ -996,7 +1004,7 @@ function drawProjectedShadow(stage, instances, {
         wx += swayX * kSw;
         wy += swayY * kSw;
       }
-      if (sliceSpread > 1.01) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
+      if (sliceSpread > 1.05 || sliceSpread < 0.95) wz = spreadZ0 + (wz - spreadZ0) * sliceSpread;
       wz = Math.max(0, wz);
       const sxp = Math.round(originX + wx + wz * shiftX);
       const syp = Math.round(originY + (wy + wz * shiftY) * squash);
@@ -1277,6 +1285,9 @@ function composeHierarchy(parts, stateByName = {}, center = [0, 0, 0], explode =
   for (const p of parts) solve(p);
   return resolved;
 }
+function pitchInPlane(a, b, cy, sy) {
+  return Math.atan2(b[2] - a[2], (b[0] - a[0]) * cy + (b[1] - a[1]) * sy);
+}
 function solveLimbIK2(hip, foot, L1, L2, { nomYaw = null, maxYawDelta = 0.58, coxaLen = 0, kneeUp = true } = {}) {
   const dx = foot[0] - hip[0], dy = foot[1] - hip[1], dz = foot[2] - hip[2];
   let yaw = Math.atan2(dy, dx);
@@ -1291,6 +1302,7 @@ function solveLimbIK2(hip, foot, L1, L2, { nomYaw = null, maxYawDelta = 0.58, co
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const rawHoriz = Math.hypot(dx, dy);
   const horiz = Math.max(0.5, rawHoriz - coxaLen);
+  if (rawHoriz - coxaLen < 0.5) clamped = true;
   const rawDist = Math.hypot(horiz, dz);
   const maxReach = L1 + L2 - 0.4;
   const minReach = Math.max(1, Math.abs(L1 - L2) + 0.4);
@@ -1304,13 +1316,12 @@ function solveLimbIK2(hip, foot, L1, L2, { nomYaw = null, maxYawDelta = 0.58, co
     femY + sy * L1 * Math.cos(femurPitch),
     femZ + L1 * Math.sin(femurPitch)
   ];
-  const kHoriz = Math.max(0.5, Math.hypot(foot[0] - knee[0], foot[1] - knee[1]));
-  const tibiaPitch = Math.atan2(foot[2] - knee[2], kHoriz);
   const ankle = [
     femX + cy * dist * Math.cos(phi),
     femY + sy * dist * Math.cos(phi),
     femZ + dist * Math.sin(phi)
   ];
+  const tibiaPitch = pitchInPlane(knee, ankle, cy, sy);
   return {
     yaw,
     femurPitch,
@@ -1334,13 +1345,18 @@ function solveLimbIK3(hip, foot, L1, L2, L3, { nomYaw = null, maxYawDelta = 0.24
     }
   }
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  const horiz = Math.max(1, Math.hypot(dx, dy));
+  const rawHoriz = Math.hypot(dx, dy);
+  const horiz = Math.max(1, rawHoriz);
   const rawDist = Math.hypot(horiz, dz);
   const reachRatio = rawDist / (L1 + L2 + L3);
   const tarsusPitch = mix(tarsusPitchNear, tarsusPitchFar, clamp((reachRatio - 0.65) / 0.3, 0, 1));
-  const ar = Math.max(1, horiz - L3 * Math.cos(tarsusPitch));
+  const rawAr = horiz - L3 * Math.cos(tarsusPitch);
+  const ar = Math.max(1, rawAr);
+  if (rawHoriz < 1 || rawAr < 1) clamped = true;
   const az = dz - L3 * Math.sin(tarsusPitch);
-  const dist = clamp(Math.hypot(ar, az), Math.max(1, Math.abs(L1 - L2) + 0.4), L1 + L2 - 0.5);
+  const rawAnkleDist = Math.hypot(ar, az);
+  const dist = clamp(rawAnkleDist, Math.max(1, Math.abs(L1 - L2) + 0.4), L1 + L2 - 0.5);
+  if (dist !== rawAnkleDist) clamped = true;
   const phi = Math.atan2(az, ar);
   const cosA = clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
   const femurPitch = phi + Math.acos(cosA);
@@ -1349,14 +1365,25 @@ function solveLimbIK3(hip, foot, L1, L2, L3, { nomYaw = null, maxYawDelta = 0.24
     hip[1] + sy * L1 * Math.cos(femurPitch),
     hip[2] + L1 * Math.sin(femurPitch)
   ];
-  const ankle = [hip[0] + cy * ar, hip[1] + sy * ar, hip[2] + az];
-  const tibiaPitch = Math.atan2(ankle[2] - knee[2], Math.max(0.5, Math.hypot(ankle[0] - knee[0], ankle[1] - knee[1])));
+  const ankle = [
+    hip[0] + cy * dist * Math.cos(phi),
+    hip[1] + sy * dist * Math.cos(phi),
+    hip[2] + dist * Math.sin(phi)
+  ];
+  const tibiaPitch = pitchInPlane(knee, ankle, cy, sy);
   return { yaw, femurPitch, tibiaPitch, tarsusPitch, knee, ankle, reachRatio, clamped };
 }
 function smoothSwingArc(u) {
   if (u < 0.32) return smootherstep(u / 0.32);
   if (u > 0.68) return 1 - smootherstep((u - 0.68) / 0.32);
   return 1;
+}
+function alternatingGroups(legs) {
+  const groups = [[], []];
+  for (const side of [0, 1]) {
+    legs.map((leg, li) => ({ li, x: leg.stanceLocal[0], y: leg.stanceLocal[1] })).filter((leg) => (leg.x < 0 ? 0 : 1) === side).sort((a, b) => a.y - b.y).forEach((leg, rank) => groups[(rank + side) % 2].push(leg.li));
+  }
+  return groups.filter((g) => g.length > 0);
 }
 function createGaitController(legs, {
   groups = null,
@@ -1370,7 +1397,7 @@ function createGaitController(legs, {
   swingCurve = "smooth"
 } = {}) {
   const n = legs.length;
-  const gaitGroups = groups || (n === 8 ? [[4, 1, 6, 3], [0, 5, 2, 7]] : n === 4 ? [[0, 3], [1, 2]] : [[0], [1]]);
+  const gaitGroups = groups || (n === 8 ? [[4, 1, 6, 3], [0, 5, 2, 7]] : n === 4 ? [[0, 3], [1, 2]] : n === 2 ? [[0], [1]] : alternatingGroups(legs));
   const fx = new Float64Array(n), fy = new Float64Array(n), fz = new Float64Array(n);
   const active = new Uint8Array(n);
   const startT = new Float64Array(n);
@@ -1387,6 +1414,7 @@ function createGaitController(legs, {
     return [bx + c * lx - s * ly, by + s * lx + c * ly];
   }
   function reset(bx, by, turn, stanceScale = 1) {
+    lastGroup = gaitGroups.length - 1;
     active.fill(0);
     queuedT.fill(-1e9);
     stepEvents.length = 0;
@@ -1427,7 +1455,7 @@ function createGaitController(legs, {
       }
     }
     const anyBusy = gaitGroups.some((g) => g.some((li) => active[li] || queuedT[li] > -1e8));
-    if (walkMode === 1 && !anyBusy) {
+    if (walkMode === 1 && !anyBusy && n > 0) {
       const nextG = (lastGroup + 1) % gaitGroups.length;
       const errOf = (grp) => {
         let m = 0;
@@ -1610,6 +1638,7 @@ function stepRotorcraftCoupled(state, target, dt, {
   maxPitch = 0.28,
   maxRoll = 0.38
 } = {}) {
+  if (!(dt > 0)) return state;
   const prevVx = state.vx, prevVy = state.vy;
   [state.x, state.vx] = dampedSpring(state.x, state.vx, target.x, dt, posFreq, posZeta);
   [state.y, state.vy] = dampedSpring(state.y, state.vy, target.y, dt, posFreq, posZeta);
@@ -1732,13 +1761,13 @@ function decodeVfxStrip(imgData, spec) {
   return { frames, fw, fh, ax: anchor[0], ay: anchor[1], list };
 }
 function blitVfxFrame(stage, sheet, frameIdx, cx, cy, depth, { scale = 1, flipX = false, ignoreZ = false } = {}) {
-  const { aw, ah, buf32, zBuf } = stage;
+  const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const fi = clamp(Math.floor(frameIdx), 0, sheet.frames - 1);
   const fr = sheet.list[fi];
   const { fw, fh, ax, ay } = sheet;
   const outW = Math.max(1, Math.round(fw * scale));
   const outH = Math.max(1, Math.round(fh * scale));
-  const x0 = Math.round(cx - ax * scale);
+  const x0 = Math.round(cx - (flipX ? fw - 1 - ax : ax) * scale);
   const y0 = Math.round(cy - ay * scale);
   if (!(x0 + outW > 0 && y0 + outH > 0 && x0 < aw && y0 < ah)) return;
   const invS = 1 / scale;
@@ -1756,7 +1785,11 @@ function blitVfxFrame(stage, sheet, frameIdx, cx, cy, depth, { scale = 1, flipX 
       if (!fr.occ[si]) continue;
       const di = dRow + px;
       if (!ignoreZ && !(depth > zBuf[di])) continue;
-      if (!ignoreZ) zBuf[di] = depth;
+      if (!ignoreZ) {
+        zBuf[di] = depth;
+        idBuf[di] = 0;
+      }
+      emiBuf[di] = 0;
       buf32[di] = fr.px32[si];
     }
   }

@@ -7,7 +7,7 @@ export function createStage(aw: number, ah: number): Stage {
   }
   const n = aw * ah;
   const buf32 = new Uint32Array(n);
-  const zBuf = new Float32Array(n);
+  const zBuf = new Float32Array(n).fill(-1e9);
   const idBuf = new Uint16Array(n);
   const shBuf = new Uint8Array(n);
   const emiBuf = new Uint8Array(n);
@@ -72,8 +72,8 @@ export function createStage(aw: number, ah: number): Stage {
       stage._dirtyAll = false;
     },
     setPixel(x: number, y: number, col: number, depth: number, rawId = 0, emissive = 0): boolean {
-      const ix = x | 0, iy = y | 0;
-      if (ix < 0 || ix >= aw || iy < 0 || iy >= ah) return false;
+      const ix = Math.floor(x), iy = Math.floor(y);
+      if (!(ix >= 0 && ix < aw && iy >= 0 && iy < ah)) return false;
       const i = iy * aw + ix;
       if (!(depth > zBuf[i])) return false;
       zBuf[i] = depth;
@@ -88,7 +88,7 @@ export function createStage(aw: number, ah: number): Stage {
     },
     pick(x: number, y: number): StagePickResult | null {
       const ix = Math.floor(x), iy = Math.floor(y);
-      if (ix < 0 || ix >= aw || iy < 0 || iy >= ah) return null;
+      if (!(ix >= 0 && ix < aw && iy >= 0 && iy < ah)) return null;
       const i = iy * aw + ix;
       const rawId = idBuf[i];
       if (rawId === 0) return null;
@@ -154,17 +154,14 @@ export function compositeStage(
       const wd = baseDepth + sz;
       const di = dRow + px;
       const curId = dst.idBuf[di];
-      if (depthTest && curId > 0 && (selfId === 0 || curId !== selfId) && wd < dst.zBuf[di]) {
-        continue;
-      }
-      if (selfId !== 0 && curId === selfId && wd < dst.zBuf[di]) {
-        continue;
-      }
+      // Pixels without an ID can still have depth, such as a cached sprite or a VFX frame.
+      if (wd < dst.zBuf[di] && (depthTest || (selfId !== 0 && curId === selfId))) continue;
       dst.buf32[di] = col;
-      if (writeDepth && (curId === 0 || wd >= dst.zBuf[di])) {
-        dst.zBuf[di] = wd;
+      dst.emiBuf[di] = src.emiBuf[si];
+      if (writeDepth) {
+        // Drawn over something closer (depthTest off), the pixel is the actor's but keeps the closer depth.
+        if (curId === 0 || wd >= dst.zBuf[di]) dst.zBuf[di] = wd;
         dst.idBuf[di] = selfId !== 0 ? selfId : sId;
-        dst.emiBuf[di] = src.emiBuf[si];
       }
       if (px < dMinX) dMinX = px;
       if (px > dMaxX) dMaxX = px;

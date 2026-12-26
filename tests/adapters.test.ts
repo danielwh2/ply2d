@@ -154,6 +154,11 @@ describe("Phaser 3 adapter", () => {
     expect(stack.container.y).toBe(200);
     expect(stack.container.depth).toBeCloseTo(200.2, 5);
     expect(stack.container.children.slice(0, 4)).toEqual(stack.shadowPivots);
+    // Where every layer overlaps, the shadow has the opacity asked for, and not 1 - 0.65 ** 4.
+    const opacity = () => 1 - stack.shadowLayers.reduce((k: number, l: any) => k * (1 - l.alpha), 1);
+    expect(opacity()).toBeCloseTo(0.35, 5);
+    stack.shadowAlpha = 0.6;
+    expect([stack.shadowAlpha, opacity()]).toEqual([0.6, expect.closeTo(0.6, 5)]);
     expect(stack.container.children.slice(4, 8)).toEqual(stack.pivots);
 
     for (let z = 0; z < 4; z++) {
@@ -164,7 +169,6 @@ describe("Phaser 3 adapter", () => {
       expect(stack.shadowPivots[z].scaleY).toBeCloseTo(0.6, 5);
       expect(stack.shadowLayers[z].rotation).toBeCloseTo(0.75, 5);
       expect(stack.shadowLayers[z].tintFill).toBe(0x050607);
-      expect(stack.shadowLayers[z].alpha).toBeCloseTo(0.35, 5);
     }
 
     // Bottom slice is shaded darker; top slice is full brightness (tint cleared).
@@ -182,6 +186,15 @@ describe("Phaser 3 adapter", () => {
     expect(stack.container.destroyed).toBe(true);
     expect(stack.layers.length).toBe(0);
     expect(stack.shadowLayers.length).toBe(0);
+  });
+
+  it.each([1, 14, 17, 48, 128])("shadows a stack of %d slices at the opacity asked for, on 8-bit ground", (slices) => {
+    const stack = new PhaserSpriteStack(makeMockPhaserScene(), 0, 0, "tower", slices, { squash: 1, shadowOffset: [1, 0] });
+    const blended = (ground: number) => stack.shadowLayers.reduce((c: number, l: any) => Math.round(c + (0x14 - c) * l.alpha), ground);
+    for (const ground of [200, 90]) expect(Math.abs(blended(ground) - (ground + (0x14 - ground) * 0.28))).toBeLessThan(5);
+    // The layers still reach as far as the slices they stand for.
+    expect(slices - 1 - stack.shadowPivots.at(-1).x).toBeLessThan(8);
+    expect(stack.container.children.slice(stack.shadowPivots.length)).toEqual(stack.pivots);
   });
 
   it("allocates shadows lazily when toggled on, runs autoSpin and explode spring, and resets pose", () => {

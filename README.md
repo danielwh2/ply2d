@@ -156,12 +156,25 @@ npx ply2d inspect out/model_slices.png --slices 36
 
 | Format | Importer | Preserved data |
 | --- | --- | --- |
-| `.glb` (glTF 2.0 binary) | `ply2d/importers/glb` | Node TRS and matrix hierarchy, triangles, `COLOR_0`, `TEXCOORD_0`, metallic, glass, emissive, embedded PNG textures |
+| `.glb` (glTF 2.0 binary) | `ply2d/importers/glb` | Node TRS and matrix hierarchy, triangles, strips and fans, `COLOR_0`, `TEXCOORD_0`, metallic, glass, emissive, embedded PNG textures |
 | `.obj` (with `.mtl`) | `ply2d/importers/obj` | Quads and n-gons, negative indices, vertex colors, companion `Kd`, `Ke`, `Ns`, `d` materials |
-| `.vox` (MagicaVoxel) | `ply2d/importers/vox` | `SIZE`, `XYZI`, custom or default 256-color palette, `MATL` (metal, glass, emissive), `nTRN`, `nGRP`, `nSHP` scene graph |
-| `.ase` / `.aseprite` | `ply2d/importers/aseprite` | Visible layers stacked bottom to top, 32-bit RGBA, 16-bit grayscale, 8-bit indexed, raw and zlib cels, linked cels |
+| `.vox` (MagicaVoxel) | `ply2d/importers/vox` | `SIZE`, `XYZI`, custom or default 256-color palette, `MATL` (metal, glass, emissive), `nTRN`, `nGRP`, `nSHP` scene graph, hidden layers skipped |
+| `.ase` / `.aseprite` | `ply2d/importers/aseprite` | Visible layers stacked bottom to top, 32-bit RGBA, 16-bit grayscale, 8-bit indexed, raw and zlib cels, linked cels, layer and group opacity (tilemap layers are refused) |
 | 4 orthographic views | `ply2d/importers/carve` | Visual-hull carving with `round` ellipse lathe (keeps gapped rows like legs square) and `bevel` |
 | `.png` slice strip | `ply2d/importers/png` | Zero-dependency 8-bit PNG decode and encode (RGBA, RGB, indexed, grayscale) with `loadVolume` auto-detection |
+
+Imported models face the camera at yaw 0: `+Z` is the front of a `.glb` or `.obj`, `-Y` the front of a `.vox`.
+
+<details>
+<summary>Upgrading from 0.1.1</summary>
+
+- `.glb`, `.obj`, `.vox`, and `carveFourViews` used to import mirrored and back to front. Remove any `.mirrorX()` or yaw offset you added to compensate. PNG strips are not affected.
+- `.glb` colors are read as linear light, so they come out brighter. Plain `.vox` colors are matte.
+- `renderSpriteSheet` turns models about their pivot and sizes frames to fit, so automatic frame sizes can change.
+- The Unity adapter now turns the same way as the others, and adapter shadows no longer stack to black.
+- The CLI refuses unknown options, and `createLoop` refuses a `fixedDt` of 0.
+
+</details>
 
 ## Engine adapters
 
@@ -221,18 +234,18 @@ Every entrypoint is strict TypeScript (`.d.ts` included), pure ESM, and tree-sha
 | Entrypoint | Contents | Gzip (`-9`) |
 | --- | --- | ---: |
 | `ply2d` (renderer only) | Stage, depth-buffered multi-axis rasterizer, shadows, outlines, decals, safe stage compositing | 6.9 KiB |
-| `ply2d` + `ply2d/cache` | Adds span-packed RLE turntable cache (`createTurntableCache`) and sprite-sheet renderer | 7.4 KiB |
-| `ply2d` (`createSpriteStack`) | Interactive canvas controller (drag inertia, hover tilt, cursor light, shatter, reduced motion, off-screen pause) | 7.9 KiB |
-| `ply2d/scene` | Camera with quantized sub-pixel pan, entity registry, pixel picking, 2D overlap separation, fixed-timestep loop | 7.0 KiB |
+| `ply2d` + `ply2d/cache` | Adds span-packed RLE turntable cache (`createTurntableCache`) and sprite-sheet renderer | 7.6 KiB |
+| `ply2d` (`createSpriteStack`) | Interactive canvas controller (drag inertia, hover tilt, cursor light, shatter, reduced motion, off-screen pause) | 8.2 KiB |
+| `ply2d/scene` | Camera with quantized sub-pixel pan, entity registry, pixel picking, 2D overlap separation, fixed-timestep loop | 7.6 KiB |
 | `ply2d/fx` | Depth-sorted spherical puff buffer with outline-bleed guard, VFX strips, full-res depth-masked wires | 2.0 KiB |
-| `ply2d/rig` | Parent-child hierarchy, 2-bone and 3-bone analytical IK, C1 gait controller, Gaussian smoothing, rotorcraft and sway physics | 4.9 KiB |
-| `ply2d/react` | `SpriteStack`, `SpriteRig`, `SpriteScene`, `useSpriteVolume` (`SpriteStack` + core + PNG decoder; other importers lazy; `react` external) | 16.6 KiB initial |
-| `ply2d/importers` | All importers together (split: `vox` 3.1, `glb` 2.3, `aseprite` 1.5, `obj` 1.0, shared voxelizer 2.9 KiB) | 17.6 KiB |
+| `ply2d/rig` | Parent-child hierarchy, 2-bone and 3-bone analytical IK, C1 gait controller, Gaussian smoothing, rotorcraft and sway physics | 5.1 KiB |
+| `ply2d/react` | `SpriteStack`, `SpriteRig`, `SpriteScene`, `useSpriteVolume` (`SpriteStack` + core + PNG decoder; other importers lazy; `react` external) | 17.0 KiB initial |
+| `ply2d/importers` | All importers together (split: `vox` 3.1, `glb` 2.8, `aseprite` 1.7, `obj` 1.2, shared voxelizer 3.1 KiB) | 18.5 KiB |
 | `ply2d/style.css` | `image-rendering: pixelated`, `touch-action: none`, grab cursor, focus ring | 0.2 KiB |
 
 ## Benchmarks
 
-Sprite stacking is not a 3D engine. There is no WebGL context, no shader compile, and no GPU requirement. Chromium caps active WebGL2 contexts at 16 per page (a 17th evicts the oldest), while 24 separate 2D canvases all stayed alive.
+Measured on 0.1.1. Sprite stacking is not a 3D engine. There is no WebGL context, no shader compile, and no GPU requirement. Chromium caps active WebGL2 contexts at 16 per page (a 17th evicts the oldest), while 24 separate 2D canvases all stayed alive.
 
 `ply2d`'s tree-shaken renderer + cache (`7.4 KiB` gzip) is 17.6x smaller than minimal `three` 0.187.0 (`130.6 KiB`), 1.8x smaller than `ogl` (`13.2 KiB`), and 47x smaller than `@babylonjs/core` (`353.4 KiB`).
 

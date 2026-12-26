@@ -9,7 +9,7 @@ import { parseVox } from "./importers/vox.js";
 import { computeNormals, decodeStripVolume, encodeStrip } from "./volume.js";
 import type { RgbaImage, SpriteStackManifest, Volume } from "./types.js";
 
-const HELP = `ply2d — zero-WebGL 2.5D pixel-art converter & inspector
+const HELP = `ply2d: zero-WebGL 2.5D pixel-art converter & inspector
 
 Usage:
   ply2d convert <input> -o <outDir> [options]
@@ -38,7 +38,8 @@ Options:
   -h, --help            Show this help message
 `;
 
-const BOOL_FLAGS = new Set(["fill", "help", "version"]);
+const BOOL_FLAGS = new Set(["fill", "normals", "help", "version"]);
+const VALUE_FLAGS = new Set(["out", "name", "resolution", "colors", "up", "slices", "frame", "sheet"]);
 
 function readVersion(): string {
   const pkgPath = new URL("../package.json", import.meta.url);
@@ -60,16 +61,21 @@ function parseArgs(argv: string[]): { positional: string[]; flags: Record<string
   const flags: Record<string, string | boolean> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "-o" || a === "--out") flags.out = argv[++i] ?? "";
-    else if (a.startsWith("--no-")) flags[a.slice(5)] = false;
-    else if (a.startsWith("--")) {
-      const key = a.slice(2);
-      const next = argv[i + 1];
-      if (!BOOL_FLAGS.has(key) && next !== undefined && !next.startsWith("-")) { flags[key] = next; i++; }
-      else flags[key] = true;
-    } else if (a === "-h") flags.help = true;
-    else if (a === "-v") flags.version = true;
-    else positional.push(a);
+    if (!a.startsWith("-") || a === "-") { positional.push(a); continue; }
+    const eq = a.startsWith("--") ? a.indexOf("=") : -1;
+    const flag = eq > 0 ? a.slice(0, eq) : a;
+    const key = flag === "-o" ? "out" : flag === "-h" ? "help" : flag === "-v" ? "version" : flag.replace(/^--(no-)?/, "");
+    const no = flag.startsWith("--no-");
+    if (BOOL_FLAGS.has(key)) {
+      const on = eq < 0 || !/^(false|0|no|off)$/i.test(a.slice(eq + 1));
+      flags[key] = on !== no;
+    } else if (VALUE_FLAGS.has(key) && !no) {
+      const value = eq > 0 ? a.slice(eq + 1) : argv[++i];
+      if (!value || (eq < 0 && value.startsWith("-"))) throw new Error(`${flag} expects a value`);
+      flags[key] = value;
+    } else {
+      throw new Error(`Unknown option ${flag} (see ply2d --help)`);
+    }
   }
   return { positional, flags };
 }
@@ -80,11 +86,12 @@ async function readPngFile(filePath: string): Promise<RgbaImage> {
 
 async function readInputVolume(filePath: string, flags: Record<string, string | boolean>): Promise<Volume> {
   const ext = path.extname(filePath).toLowerCase();
-  const baseName = typeof flags.name === "string" ? flags.name : path.basename(filePath, ext).replace(/\.stack$/i, "");
+  const baseName = typeof flags.name === "string" && flags.name ? flags.name : path.basename(filePath, path.extname(filePath)).replace(/\.stack$/i, "");
   const bytes = new Uint8Array(fs.readFileSync(filePath));
   const resolution = parseIntFlag(flags.resolution, "resolution", 32, 2, 256);
   const colors = parseIntFlag(flags.colors, "colors", 32, 0, 255);
-  const axisUp = flags.up === "z" ? "z" : "y";
+  const axisUp = String(flags.up ?? "y").toLowerCase();
+  if (axisUp !== "y" && axisUp !== "z") throw new Error(`--up expects y or z, got ${axisUp}`);
   const fill = flags.fill === true;
   const normals = flags.normals !== false;
 
@@ -98,7 +105,7 @@ async function readInputVolume(filePath: string, flags: Record<string, string | 
   }
   if (ext === ".obj") {
     const text = new TextDecoder().decode(bytes);
-    const mtlMatch = text.match(/^mtllib\s+(.+)$/m);
+    const mtlMatch = text.match(/^\s*mtllib\s+(.+)$/m);
     let mtlText: string | undefined;
     if (mtlMatch) {
       const mtlPath = path.resolve(path.dirname(filePath), mtlMatch[1].trim());
@@ -156,6 +163,7 @@ async function main() {
     process.stdout.write(HELP);
     return;
   }
+  if (positional.length > 2) throw new Error(`Expected one input file, got ${positional.length - 1}: ${positional.slice(1).join(", ")}`);
   const input = positional[1];
   if (!input) {
     process.stderr.write(`Missing input file.\n\n${HELP}`);
@@ -184,6 +192,7 @@ async function main() {
   }
 
   if (cmd === "convert") {
+    if (/[\\/]/.test(vol.name)) throw new Error(`Asset name '${vol.name}' must not contain a path; use --out for the folder and --name for the name`);
     const outDir = path.resolve(typeof flags.out === "string" && flags.out ? flags.out : ".");
     fs.mkdirSync(outDir, { recursive: true });
     const wantNormals = flags.normals !== false;

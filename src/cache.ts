@@ -216,8 +216,7 @@ export function renderSpriteSheet(
   if (!Number.isInteger(directions) || directions < 1) {
     throw new RangeError(`directions must be a positive integer, got ${directions}`);
   }
-  const diag = Math.ceil(Math.hypot(vol.w, vol.l, vol.h));
-  const fs = frameSize ?? Math.max(16, diag + 12);
+  const fs = frameSize ?? fitFrameSize();
   const stage = createStage(fs, fs);
   const lit = light ?? makeLight([-0.52, -0.40, 0.75], squash);
   const outW = fs * directions;
@@ -225,12 +224,16 @@ export function renderSpriteSheet(
   const out32 = new Uint32Array(data.buffer);
   const ox = fs * 0.5;
   const oy = fs * 0.5 + vol.h * lift * 0.35;
-  const bx = -vol.pivot[0], by = -vol.pivot[1], bz = -vol.pivot[2];
+  const [px, py, pz] = vol.pivot;
 
   for (let d = 0; d < directions; d++) {
     const yaw = (d * Math.PI * 2) / directions;
     const M = rotZXY(yaw, pitch, roll);
     stage.clear(0);
+    // The pivot turns with the model, so it stays on the frame's anchor in every direction.
+    const bx = -(M[0] * px + M[1] * py + M[2] * pz);
+    const by = -(M[3] * px + M[4] * py + M[5] * pz);
+    const bz = -(M[6] * px + M[7] * py + M[8] * pz);
     const inst = { vol, M, bx, by, bz, partId: 1 };
     if (shadow) drawProjectedShadow(stage, [inst], { originX: ox, originY: oy, squash });
     drawVolumeInverse(stage, vol, inst, { originX: ox, originY: oy, squash, lift, light: lit });
@@ -241,4 +244,29 @@ export function renderSpriteSheet(
     }
   }
   return { width: outW, height: fs, data, frameSize: fs, directions };
+
+  /** Smallest square that holds every direction, its outline and its shadow. */
+  function fitFrameSize(): number {
+    const diag = Math.ceil(Math.hypot(vol.w, vol.l, vol.h));
+    const oyShift = vol.h * lift * 0.35;
+    let half = 0;
+    for (let d = 0; d < directions; d++) {
+      const M = rotZXY((d * Math.PI * 2) / directions, pitch, roll);
+      for (let c = 0; c < 8; c++) {
+        const x = (c & 1 ? vol.w - 0.5 : -0.5) - vol.pivot[0];
+        const y = (c & 2 ? vol.l - 0.5 : -0.5) - vol.pivot[1];
+        const z = (c & 4 ? vol.h - 0.5 : -0.5) - vol.pivot[2];
+        const wx = M[0] * x + M[1] * y + M[2] * z;
+        const wy = M[3] * x + M[4] * y + M[5] * z;
+        const wz = M[6] * x + M[7] * y + M[8] * z;
+        half = Math.max(half, Math.abs(wx), Math.abs(wy * squash - wz * lift + oyShift));
+        if (shadow) {
+          const sz = Math.max(0, wz);
+          half = Math.max(half, Math.abs(wx + sz * 0.4), Math.abs((wy + sz * 0.22) * squash + oyShift));
+        }
+      }
+    }
+    // 3 px each side: one for the outline, one the rasterizer never writes, one for rounding.
+    return Math.max(16, diag + 12, 2 * Math.ceil(half + 3));
+  }
 }

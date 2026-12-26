@@ -1,5 +1,6 @@
 import type { RgbaImage, SpriteStackManifest, Volume } from "../types.js";
 import { computeNormals, decodeStripVolume } from "../volume.js";
+import type { ParseAsepriteOptions } from "./aseprite.js";
 import type { ParseGlbOptions } from "./glb.js";
 import type { ParseObjOptions } from "./obj.js";
 import { decodePng, isPngBytes } from "./png.js";
@@ -21,14 +22,18 @@ function isAseMagic(b: Uint8Array): boolean {
 export type VolumeSource = string | URL | Uint8Array | ArrayBuffer | Blob | RgbaImage | Volume;
 export type VolumeFormat = "auto" | "strip" | "vox" | "aseprite" | "obj" | "glb" | "manifest";
 
-export interface LoadVolumeOptions extends ParseVoxOptions, ParseObjOptions, ParseGlbOptions, VoxelizeOptions {
+export interface LoadVolumeOptions extends ParseVoxOptions, ParseObjOptions, ParseGlbOptions, ParseAsepriteOptions, VoxelizeOptions {
   format?: VolumeFormat;
   /** Required when loading a raw horizontal PNG slice strip without a `.stack.json` manifest. */
   slices?: number;
+  /**
+   * Compute smooth 3D normals. On by default for models (`.vox`, `.aseprite`, `.glb`, `.obj`). PNG strips and
+   * manifests without a normals map are shown as drawn unless this is `true`, as many have their shading painted in.
+   */
+  normals?: boolean;
   normalsMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
   materialsMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
   emissiveMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
-  frame?: number;
   signal?: AbortSignal;
 }
 
@@ -128,11 +133,14 @@ export async function loadVolume(source: VolumeSource, opts: LoadVolumeOptions =
       const manifest = JSON.parse(new TextDecoder().decode(bytes)) as SpriteStackManifest;
       if (!manifest.files?.slices) throw new Error("Manifest is missing `files.slices`");
       const hasOrigin = !!hintUrl && /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(hintUrl);
-      const base = hintUrl ? new URL(hintUrl, "http://ply2d.invalid/") : null;
+      // A relative manifest URL stays relative, so `fetch` resolves both against the same page.
+      const dir = (hintUrl ?? "").split(/[?#]/)[0].replace(/[^/]*$/, "");
       const rel = (p: string) => {
-        if (!base) return p;
-        const resolved = new URL(p, base).toString();
-        return hasOrigin ? resolved : resolved.replace(/^http:\/\/ply2d\.invalid/, "");
+        if (!hintUrl) return p;
+        if (hasOrigin) return new URL(p, hintUrl).toString();
+        const host = /^\/\/[^/]+/.exec(hintUrl)?.[0];
+        if (host && /^\/(?!\/)/.test(p)) return host + p;
+        return /^([a-zA-Z][a-zA-Z\d+\-.]*:|\/)/.test(p) ? p : dir + p;
       };
       const sImg = await resolveImage(rel(manifest.files.slices), opts.signal);
       const [nImg, mImg, eImg] = await Promise.all([
@@ -141,9 +149,11 @@ export async function loadVolume(source: VolumeSource, opts: LoadVolumeOptions =
         manifest.files.emissive ? resolveImage(rel(manifest.files.emissive), opts.signal) : Promise.resolve(null),
       ]);
       const [w, l, h] = manifest.size;
-      return decodeStripVolume(sImg, { name: manifest.name, w, l, h, pivot: manifest.pivot, offset: manifest.offset }, {
+      const vol = decodeStripVolume(sImg, { name: opts.name ?? manifest.name, w, l, h, pivot: manifest.pivot, offset: manifest.offset }, {
         normals: nImg, materials: mImg, emissive: eImg,
       });
+      if (!nImg && opts.normals) computeNormals(vol);
+      return vol;
     }
     case "strip": {
       const img = await decodePng(bytes);

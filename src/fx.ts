@@ -33,6 +33,8 @@ export function decodeVfxStrip(imgData: RgbaImage, spec: VfxStripSpec): VfxStrip
 
 /**
  * Blit one opaque pixel-art VFX frame into `stage`, depth-tested against the shared `zBuf`.
+ * The frame covers what it hides, so its pixels are not picked. With `ignoreZ` it is an overlay: only colour is
+ * written, and picking still finds the entity below.
  */
 export function blitVfxFrame(
   stage: Stage,
@@ -43,13 +45,13 @@ export function blitVfxFrame(
   depth: number,
   { scale = 1.0, flipX = false, ignoreZ = false }: { scale?: number; flipX?: boolean; ignoreZ?: boolean } = {},
 ): void {
-  const { aw, ah, buf32, zBuf } = stage;
+  const { aw, ah, buf32, zBuf, idBuf, emiBuf } = stage;
   const fi = clamp(Math.floor(frameIdx), 0, sheet.frames - 1);
   const fr = sheet.list[fi];
   const { fw, fh, ax, ay } = sheet;
   const outW = Math.max(1, Math.round(fw * scale));
   const outH = Math.max(1, Math.round(fh * scale));
-  const x0 = Math.round(cx - ax * scale);
+  const x0 = Math.round(cx - (flipX ? fw - 1 - ax : ax) * scale);
   const y0 = Math.round(cy - ay * scale);
   if (!(x0 + outW > 0 && y0 + outH > 0 && x0 < aw && y0 < ah)) return;
   const invS = 1.0 / scale;
@@ -68,7 +70,8 @@ export function blitVfxFrame(
       if (!fr.occ[si]) continue;
       const di = dRow + px;
       if (!ignoreZ && !(depth > zBuf[di])) continue;
-      if (!ignoreZ) zBuf[di] = depth;
+      if (!ignoreZ) { zBuf[di] = depth; idBuf[di] = 0; }
+      emiBuf[di] = 0;
       buf32[di] = fr.px32[si];
     }
   }
@@ -127,7 +130,7 @@ export function splatFxDiscZ(
   const y1 = Math.min(ah - 1, Math.ceil(cy + rad));
   if (x0 > x1 || y0 > y1) return;
   const invR2 = 1 / (rad * rad);
-  const { idBuf, zBuf } = stage;
+  const { zBuf } = stage;
 
   for (let py = y0; py <= y1; py++) {
     const dy = py + 0.5 - cy;
@@ -140,7 +143,7 @@ export function splatFxDiscZ(
       const i = row + px;
       const front = Math.sqrt(1 - d2);
       const pd = zDepth + front * rad * bulge;
-      if (idBuf[i] > 0 && pd < zBuf[i]) continue;
+      if (pd < zBuf[i]) continue;
       const v = clamp(Math.round(intensity * (0.28 + 0.72 * front)), 1, 255);
       const curK = fx.kind[i];
       const curV = fx.val[i];
@@ -158,6 +161,7 @@ export function splatFxDiscZ(
 /**
  * Quantize `fx` scalar density puffs into `stage.buf32` using per-kind packed-RGBA color ramps
  * (darkest -> brightest), with a depth-aware 1px outline that never bleeds onto closer voxels.
+ * Puffs hide the glow below them but write no depth or ID, so picking reaches through them.
  */
 export function compositeFxZ(
   fx: FxBuffer,
@@ -166,7 +170,7 @@ export function compositeFxZ(
   { outlineCol = packRgba(20, 22, 28), outline = true }: { outlineCol?: number; outline?: boolean } = {},
 ): void {
   const { aw, ah, kind, val, z } = fx;
-  const { buf32, idBuf, zBuf } = stage;
+  const { buf32, zBuf, emiBuf } = stage;
   let dMinX = aw, dMinY = ah, dMaxX = -1, dMaxY = -1;
 
   for (let y = 0; y < ah; y++) {
@@ -179,18 +183,20 @@ export function compositeFxZ(
         if (!ramp || ramp.length === 0) continue;
         const ri = Math.min(ramp.length - 1, Math.floor((val[i] / 255) * ramp.length));
         buf32[i] = ramp[ri] >>> 0;
+        emiBuf[i] = 0;
         if (x < dMinX) dMinX = x;
         if (x > dMaxX) dMaxX = x;
         if (y < dMinY) dMinY = y;
         if (y > dMaxY) dMaxY = y;
       } else if (outline) {
-        let ni = -1;
-        if (x > 0 && kind[i - 1] > 0) ni = i - 1;
-        else if (x + 1 < aw && kind[i + 1] > 0) ni = i + 1;
-        else if (y > 0 && kind[i - aw] > 0) ni = i - aw;
-        else if (y + 1 < ah && kind[i + aw] > 0) ni = i + aw;
-        if (ni >= 0 && !(idBuf[i] > 0 && z[ni] < zBuf[i])) {
+        let nz = -Infinity;
+        if (x > 0 && kind[i - 1] > 0) nz = z[i - 1];
+        if (x + 1 < aw && kind[i + 1] > 0) nz = Math.max(nz, z[i + 1]);
+        if (y > 0 && kind[i - aw] > 0) nz = Math.max(nz, z[i - aw]);
+        if (y + 1 < ah && kind[i + aw] > 0) nz = Math.max(nz, z[i + aw]);
+        if (nz > -Infinity && nz >= zBuf[i]) {
           buf32[i] = outlineCol >>> 0;
+          emiBuf[i] = 0;
           if (x < dMinX) dMinX = x;
           if (x > dMaxX) dMaxX = x;
           if (y < dMinY) dMinY = y;
@@ -226,7 +232,7 @@ export function drawDepthWire(
   } = {},
 ): void {
   if (points.length < 2) return;
-  const { aw, ah, idBuf, zBuf } = stage;
+  const { aw, ah, zBuf } = stage;
   const runs: Array<Array<[number, number]>> = [];
   let cur: Array<[number, number]> = [];
   const nSub = Math.max(1, Math.floor(substeps));
@@ -242,7 +248,7 @@ export function drawDepthWire(
       let vis = true;
       if (ix >= 0 && ix < aw && iy >= 0 && iy < ah) {
         const wi = iy * aw + ix;
-        if (idBuf[wi] > 0 && pr.depth < zBuf[wi]) vis = false;
+        if (pr.depth < zBuf[wi]) vis = false;
       }
       if (vis) {
         cur.push([pr.sx, pr.sy]);
