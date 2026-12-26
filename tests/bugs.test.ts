@@ -431,6 +431,32 @@ describe("createSpriteStack", () => {
       }
     });
   });
+  it("applies layer and group opacity where the header says they are set", async () => {
+    const faint = layer({ level: 1 });
+    faint[6 + 12] = 100;
+    const half = layer({ type: 1 });
+    half[6 + 12] = 128;
+    const occ = async (flags: number, l: Uint8Array) => {
+      const f = file(32, half, l, cel(1, red));
+      f[14] = flags;
+      return (await I.parseAseprite(f)).occCount;
+    };
+    expect([await occ(0, faint), await occ(1, faint), await occ(1, layer({ level: 1 })), await occ(3, layer({ level: 1 }))]).toEqual([1, 0, 1, 1]);
+    half[6 + 12] = 100;
+    expect(await occ(3, layer({ level: 1 }))).toBe(0);
+  });
+
+  it.each([0x0011, 0x000b])("reads the oldest palette (chunk 0x%x), whose values run 0..63", async (type) => {
+    const pal = part(type, cat(u16(1), Uint8Array.of(0, 2), Uint8Array.of(0, 0, 0, 63, 32, 0)));
+    const vol = await I.parseAseprite(file(8, layer({}), pal, cel(0, [1])));
+    expect([...vol.rgb.slice(0, 3)]).toEqual([255, 130, 0]);
+  });
+
+  it("names a tilemap layer it cannot read, unless the layer is hidden", async () => {
+    await expect(I.parseAseprite(file(32, layer({}), layer({ type: 2 }), cel(0, red)))).rejects.toThrow(/'A' is a tilemap/);
+    expect((await I.parseAseprite(file(32, layer({}), layer({ type: 2, flags: 0 }), cel(0, red)))).h).toBe(1);
+  });
+
 
   it("leaves browser shortcuts such as Alt+Left alone", () => mount({ interactive: true }, ({ ctrl, canvas }) => {
     for (const mod of ["altKey", "ctrlKey", "metaKey"]) {
