@@ -359,9 +359,9 @@ describe("createSpriteStack", () => {
       run({ ctrl, canvas, pending: () => q.size, pump: (ms) => { const cbs = [...q.values()]; q.clear(); for (const cb of cbs) cb(ms); } });
     } finally { ctrl.destroy(); vi.unstubAllGlobals(); }
   };
-  const pointer = (canvas: HTMLCanvasElement, type: string, clientX: number, at: number) => {
+  const pointer = (canvas: HTMLCanvasElement, type: string, clientX: number, at: number, pointerId = 1) => {
     const e = new MouseEvent(type, { clientX, clientY: 50, button: 0, bubbles: true });
-    Object.defineProperties(e, { pointerId: { value: 1 }, timeStamp: { value: at } });
+    Object.defineProperties(e, { pointerId: { value: pointerId }, timeStamp: { value: at } });
     canvas.dispatchEvent(e);
   };
 
@@ -401,6 +401,53 @@ describe("createSpriteStack", () => {
     };
     expect(after(20)).toBeGreaterThan(0.05);
     expect(after(900)).toBe(0);
+  });
+
+  it("keeps a drag with the finger that started it", () => {
+    mount({ interactive: true, yaw: 0 }, ({ ctrl, canvas }) => {
+      pointer(canvas, "pointerdown", 10, 0, 1);
+      pointer(canvas, "pointerdown", 90, 5, 2);
+      pointer(canvas, "pointermove", 95, 6, 2);
+      expect(ctrl.getPose().yaw).toBe(0);
+      pointer(canvas, "pointermove", 20, 10, 1);
+      expect(ctrl.getPose().yaw).toBeCloseTo(0.12, 6);
+      pointer(canvas, "pointerup", 95, 12, 2);
+      expect(canvas.dataset.dragging).toBe("true");
+      pointer(canvas, "pointerup", 20, 14, 1);
+      expect(canvas.dataset.dragging).toBe("false");
+    });
+  });
+
+  it("does not fling when the browser takes the drag away", () => {
+    mount({ interactive: { tilt: false } }, ({ ctrl, canvas, pump }) => {
+      pointer(canvas, "pointerdown", 10, 0);
+      pointer(canvas, "pointermove", 30, 10);
+      pointer(canvas, "pointercancel", 30, 12);
+      const { yaw } = ctrl.getPose();
+      for (let i = 0; i < 20; i++) pump(1000 + i * 16);
+      expect(ctrl.getPose().yaw).toBe(yaw);
+    });
+  });
+
+  it("restores the initial spread on reset() and on R", () => {
+    mount({ interactive: true, spread: 1, outline: false, shadow: false, size: 80 }, ({ ctrl, canvas }) => {
+      const drawn = () => { ctrl.render(); return ctrl.stage.idBuf.reduce((n, id) => n + (id ? 1 : 0), 0); };
+      const initial = drawn();
+      ctrl.update({ spread: 3 });
+      expect(drawn()).not.toBe(initial);
+      ctrl.reset();
+      expect(drawn()).toBe(initial);
+      ctrl.update({ spread: 3 });
+      canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "r" }));
+      expect(drawn()).toBe(initial);
+    });
+  });
+
+  it("auto-fits a stack drawn apart by spread", () => {
+    mount({ volume: block(10, 10, 30), spread: 3, shadow: false }, ({ ctrl }) => {
+      const { aw, ah, idBuf } = ctrl.stage;
+      for (let x = 0; x < aw; x++) expect(idBuf[aw + x] + idBuf[(ah - 2) * aw + x]).toBe(0);
+    });
   });
 
   it("follows the newest visibility entry, and pauseOffscreen changes after creation", () => {

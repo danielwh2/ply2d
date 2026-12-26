@@ -161,15 +161,15 @@ export function resolveShadow(shadow: ShadowProp | undefined, bgPacked: number, 
   };
 }
 
-function fitSize(vol: Volume | null | undefined, requested: SizeProp | undefined, squash: number, spacing: number): [number, number] {
+function fitSize(vol: Volume | null | undefined, requested: SizeProp | undefined, squash: number, spacing: number, spread: number): [number, number] {
   if (typeof requested === "number") return [Math.max(8, Math.round(requested)), Math.max(8, Math.round(requested))];
   if (Array.isArray(requested)) return [Math.max(8, Math.round(requested[0])), Math.max(8, Math.round(requested[1]))];
   if (!vol) return [64, 64];
   const diag = Math.ceil(Math.hypot(vol.w, vol.l)) + 14;
   const h = Math.ceil(diag * 0.78 + vol.h * 1.15) + 12;
   // Tall, widely spaced or straight-down stacks need more: the base sits 30% of the height below
-  // the middle, which leaves 70% above it.
-  const reach = (Math.hypot(vol.w, vol.l) * 0.5 + 1) * squash + vol.h * spacing * 0.7;
+  // the middle, which leaves 70% above it. Spread stretches the 55% above its fixed point.
+  const reach = (Math.hypot(vol.w, vol.l) * 0.5 + 1) * squash + vol.h * spacing * (0.7 + 0.55 * (Math.max(1, spread) - 1));
   const s = Math.max(32, diag, h, 2 * Math.ceil(reach + 3));
   return [s, s];
 }
@@ -191,7 +191,7 @@ function prefersReducedMotion(): boolean {
 export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStackOptions = {}): SpriteStackController {
   let opts: SpriteStackOptions = { ...initial };
   let volume: Volume | null = initial.volume ?? null;
-  const fit = () => fitSize(volume, opts.size, opts.squash ?? 0.68, opts.spacing ?? 1.0);
+  const fit = () => fitSize(volume, opts.size, opts.squash ?? 0.68, opts.spacing ?? 1.0, opts.spread ?? 1.0);
   let [aw, ah] = fit();
   let scale = Math.max(1, Math.round(opts.scale ?? 4));
   let stage = createStage(aw, ah);
@@ -390,6 +390,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   const onPointerDown = (e: PointerEvent) => {
     const ix = resolveInteraction(opts.interactive);
     if (!ix.drag || e.button !== 0) return;
+    // The first finger keeps its drag, unless its release was lost, say because the canvas moved in the page.
+    if (dragging && e.pointerId !== pointerId && (canvas.hasPointerCapture?.(pointerId) ?? true)) return;
     dragging = true;
     pointerId = e.pointerId;
     lastClientX = e.clientX;
@@ -402,13 +404,15 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
   };
 
   const onPointerMove = (e: PointerEvent) => {
+    // A second finger neither steers nor tilts a model that the first one holds.
+    if (dragging && e.pointerId !== pointerId) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       hoverX = clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
       hoverY = clamp(((e.clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
       hovering = true;
     }
-    if (dragging && e.pointerId === pointerId) {
+    if (dragging) {
       const dx = e.clientX - lastClientX;
       const dy = e.clientY - lastClientY;
       lastClientX = e.clientX;
@@ -429,8 +433,8 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     const isClickRelease = e.type === "pointerup" && e.button === 0;
     if (dragging && e.pointerId === pointerId) {
       dragging = false;
-      // Held still before letting go: there is no motion left to fling with.
-      if (e.timeStamp - lastMoveMs > 100) yawVel = 0;
+      // Held still before letting go, or taken away by the browser: no motion left to fling with.
+      if (e.type === "pointercancel" || e.timeStamp - lastMoveMs > 100) yawVel = 0;
       canvas.releasePointerCapture?.(pointerId);
       syncDataAttrs();
       if (isClickRelease && dragDist < 5 && ix.shatter && !isReduced()) spreadVel = 14;
@@ -441,9 +445,23 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     }
   };
 
-  const onPointerLeave = () => {
+  const onPointerLeave = (e: PointerEvent) => {
+    if (dragging && e.pointerId !== pointerId) return;
     hovering = false;
     schedule();
+  };
+
+  const restore = () => {
+    yaw = initial.yaw ?? 0.55;
+    pitch = initial.pitch ?? 0;
+    roll = initial.roll ?? 0;
+    yawVel = 0;
+    tiltPitch = 0;
+    tiltRoll = 0;
+    opts = { ...opts, spread: initial.spread };
+    spreadOffset = 0;
+    spreadVel = 0;
+    dirty = true;
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -454,15 +472,7 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
     else if (e.key === "ArrowUp") { pitch = clamp(pitch - 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
     else if (e.key === "ArrowDown") { pitch = clamp(pitch + 0.12, -0.55, 0.55); dirty = true; e.preventDefault(); }
     else if (e.key === "r" || e.key === "R") {
-      yaw = initial.yaw ?? 0.55;
-      pitch = initial.pitch ?? 0;
-      roll = initial.roll ?? 0;
-      yawVel = 0;
-      tiltPitch = 0;
-      tiltRoll = 0;
-      spreadOffset = 0;
-      spreadVel = 0;
-      dirty = true;
+      restore();
     }
     if (dirty) schedule();
   };
@@ -533,18 +543,10 @@ export function createSpriteStack(canvas: HTMLCanvasElement, initial: SpriteStac
       schedule();
     },
     reset() {
-      yaw = initial.yaw ?? 0.55;
-      pitch = initial.pitch ?? 0;
-      roll = initial.roll ?? 0;
+      restore();
       emittedYaw = yaw;
       emittedPitch = pitch;
       emittedRoll = roll;
-      yawVel = 0;
-      tiltPitch = 0;
-      tiltRoll = 0;
-      spreadOffset = 0;
-      spreadVel = 0;
-      dirty = true;
       render();
     },
     render,
