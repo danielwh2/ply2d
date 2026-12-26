@@ -87,6 +87,21 @@ describe("React components", () => {
     });
   });
 
+  it("useSpriteVolume reloads when a binary map changes, but not for an equal map or URL built inline", async () => {
+    let fetches = 0;
+    vi.stubGlobal("fetch", async () => { fetches++; throw new Error("offline"); });
+    const map = (v: number) => ({ width: 2, height: 1, data: Uint8Array.of(v, 0, 0, 255, 0, 0, 0, 255) });
+    const Probe = ({ v, file = "a.png" }: { v: number; file?: string }) => { R.useSpriteVolume(new URL(file, "https://h.test/"), { slices: 2, normalsMap: map(v), materialsMap: map(9).data }); return createElement("canvas"); };
+    mount(() => createElement(Probe, { v: 1 }), ({ rerender }) => {
+      for (let i = 0; i < 3; i++) rerender(createElement(Probe, { v: 1 }));
+      expect(fetches).toBe(1);
+      rerender(createElement(Probe, { v: 2 }));
+      expect(fetches).toBe(2);
+      rerender(createElement(Probe, { v: 2, file: "b.png" }));
+      expect(fetches).toBe(3);
+    });
+  });
+
   it("useSpriteVolume reloads when the OBJ materials change", () => {
     const seen: string[] = [];
     vi.stubGlobal("fetch", async (u: string) => { seen.push(u); throw new Error("offline"); });

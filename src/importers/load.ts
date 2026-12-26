@@ -1,5 +1,6 @@
 import type { RgbaImage, SpriteStackManifest, Volume } from "../types.js";
 import { computeNormals, decodeStripVolume } from "../volume.js";
+import type { ParseAsepriteOptions } from "./aseprite.js";
 import type { ParseGlbOptions } from "./glb.js";
 import type { ParseObjOptions } from "./obj.js";
 import { decodePng, isPngBytes } from "./png.js";
@@ -21,14 +22,13 @@ function isAseMagic(b: Uint8Array): boolean {
 export type VolumeSource = string | URL | Uint8Array | ArrayBuffer | Blob | RgbaImage | Volume;
 export type VolumeFormat = "auto" | "strip" | "vox" | "aseprite" | "obj" | "glb" | "manifest";
 
-export interface LoadVolumeOptions extends ParseVoxOptions, ParseObjOptions, ParseGlbOptions, VoxelizeOptions {
+export interface LoadVolumeOptions extends ParseVoxOptions, ParseObjOptions, ParseGlbOptions, ParseAsepriteOptions, VoxelizeOptions {
   format?: VolumeFormat;
   /** Required when loading a raw horizontal PNG slice strip without a `.stack.json` manifest. */
   slices?: number;
   normalsMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
   materialsMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
   emissiveMap?: string | URL | Uint8Array | ArrayBuffer | RgbaImage | null;
-  frame?: number;
   signal?: AbortSignal;
 }
 

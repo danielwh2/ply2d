@@ -105,8 +105,19 @@ function normalizeSize(size: SizeProp): [number, number] {
   return [s, s];
 }
 
-function mapKey(map: MapSource | undefined): string | boolean {
-  return typeof map === "string" || map instanceof URL ? String(map) : !!map;
+const mapHashes = new WeakMap<object, number>();
+
+/** Tells maps apart by content, so a map built inline on every render does not reload for ever. */
+function mapKey(map: MapSource | undefined): string {
+  if (!map || typeof map === "string" || map instanceof URL) return String(map ?? "");
+  const data = "data" in map ? map.data : map;
+  let hash = mapHashes.get(data);
+  if (hash === undefined) {
+    hash = 0;
+    for (const b of data instanceof ArrayBuffer ? new Uint8Array(data) : data) hash = (Math.imul(hash, 31) + b) | 0;
+    mapHashes.set(data, hash);
+  }
+  return `${"width" in map ? map.width : ""}:${data.byteLength}:${hash}`;
 }
 
 /**
@@ -122,6 +133,8 @@ export function useSpriteVolume(
   options?: Omit<LoadVolumeOptions, "signal">,
 ): UseSpriteVolumeResult {
   const direct = isVolume(source) ? source : null;
+  // A `new URL(...)` in the props is a new object on every render, so go by its address.
+  const src = source instanceof URL ? source.href : source;
   const [asyncState, setAsyncState] = useState<{ volume: Volume | null; status: VolumeLoadStatus; error: Error | null }>(() => ({
     volume: null,
     status: source && !direct ? "loading" : "idle",
@@ -141,6 +154,7 @@ export function useSpriteVolume(
         options.fill,
         options.normals,
         options.frame,
+        options.includeHidden,
         options.modelIndex,
         options.name,
         options.mtl,
@@ -154,13 +168,13 @@ export function useSpriteVolume(
   const reload = useCallback(() => setNonce((n) => n + 1), []);
 
   useEffect(() => {
-    if (!source || direct) {
+    if (!src || direct) {
       setAsyncState((prev) => (prev.status === "idle" && prev.volume === null && prev.error === null ? prev : { volume: null, status: "idle", error: null }));
       return;
     }
     const ac = new AbortController();
     setAsyncState((prev) => ({ volume: prev.volume, status: "loading", error: null }));
-    loadVolume(source, { ...optsRef.current, signal: ac.signal })
+    loadVolume(src, { ...optsRef.current, signal: ac.signal })
       .then((vol) => {
         if (ac.signal.aborted) return;
         setAsyncState({ volume: vol, status: "ready", error: null });
@@ -170,7 +184,7 @@ export function useSpriteVolume(
         setAsyncState({ volume: null, status: "error", error: err instanceof Error ? err : new Error(String(err)) });
       });
     return () => ac.abort();
-  }, [source, direct, optsKey, nonce]);
+  }, [src, direct, optsKey, nonce]);
 
   if (direct) return { volume: direct, status: "ready", error: null, reload };
   if (!source) return { volume: null, status: "idle", error: null, reload };
