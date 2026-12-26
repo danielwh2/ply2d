@@ -88,7 +88,7 @@ export function createStage(aw: number, ah: number): Stage {
     },
     pick(x: number, y: number): StagePickResult | null {
       const ix = Math.floor(x), iy = Math.floor(y);
-      if (ix < 0 || ix >= aw || iy < 0 || iy >= ah) return null;
+      if (!(ix >= 0 && ix < aw && iy >= 0 && iy < ah)) return null;
       const i = iy * aw + ix;
       const rawId = idBuf[i];
       if (rawId === 0) return null;

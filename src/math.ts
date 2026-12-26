@@ -80,6 +80,13 @@ export function wrapAngleDiff(target: number, cur: number): number {
 
 export function dampedSpring(x: number, v: number, target: number, dt: number, freq: number, zeta: number): [number, number] {
   const w = 2 * Math.PI * freq;
+  // One step this long would overshoot further every time (below about 22 fps at 3.2 Hz), so take shorter ones.
+  const k = w * dt;
+  if (k > 0 && k * (k + 4 * zeta) >= 4) {
+    const n = Math.min(1000, Math.ceil(k * (1 + 2 * zeta)));
+    for (let i = 0; i < n; i++) [x, v] = dampedSpring(x, v, target, dt / n, freq, zeta);
+    return [x, v];
+  }
   const a = w * w * (target - x) - 2 * zeta * w * v;
   const vn = v + a * dt;
   return [x + vn * dt, vn];

@@ -237,15 +237,18 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
   };
 
   const pickSprite = (x: number, y: number): SceneEntity | null => {
-    const z = stage.zBuf[y * stage.aw + x];
-    // Depthless sprites cover each other in drawing order, and anything with depth here was drawn later.
-    if (!spritesHaveDepth && z > -1e8) return null;
-    for (let i = drawnSprites.length - 1; i >= 0; i--) {
-      const s = drawnSprites[i];
+    const i = y * stage.aw + x, z = stage.zBuf[i];
+    // A sprite with depth clears the ID below it, and one without depth lies below all that has some.
+    if (spritesHaveDepth ? stage.idBuf[i] !== 0 : z > -1e8) return null;
+    // Replay the blits at this pixel: rounding to the float32 depth buffer decides between equal depths.
+    let top: SceneEntity | null = null, topZ = -1e9;
+    for (const s of drawnSprites) {
       const dz = spriteDepthAt(s.sprite, x - s.x, y - s.y);
-      if (dz !== null && (!spritesHaveDepth || Math.fround(s.depth + dz) === z)) return s.entity;
+      if (dz === null || (spritesHaveDepth && !(s.depth + dz > topZ))) continue;
+      top = s.entity;
+      topZ = Math.fround(s.depth + dz);
     }
-    return null;
+    return spritesHaveDepth && topZ !== z ? null : top;
   };
 
   const scene: Scene = {

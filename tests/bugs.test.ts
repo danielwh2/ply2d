@@ -14,11 +14,11 @@ function block(w: number, l: number, h: number, keep: (x: number, y: number, z: 
 }
 
 describe("scene", () => {
-  const cacheOf = (vol: P.Volume) => C.createTurntableCache((stage, a, x, y) => {
+  const cacheOf = (vol: P.Volume, outline = true) => C.createTurntableCache((stage, a, x, y) => {
     const M = P.rotZXY(a, 0, 0);
     const [px, py, pz] = vol.pivot;
     P.drawVolumeInverse(stage, vol, { M, bx: -(M[0] * px + M[1] * py), by: -(M[3] * px + M[4] * py), bz: -pz, partId: 1 }, { originX: x, originY: y, squash: 0.68, lift: 1, light: P.makeLight([-0.5, -0.4, 0.75], 0.68) });
-  }, { size: 64, steps: 8 });
+  }, { size: 64, steps: 8, outline });
 
   it.each([false, true])("picks an entity drawn from its turntable cache (live neighbour: %s)", (live) => {
     const vol = block(12, 12, 12);
@@ -45,6 +45,28 @@ describe("scene", () => {
     // Something solid drawn over the sprites is not them.
     scene.render({ onAfterOutlines: (stage) => { stage.setPixel(40, 38, 1, 1e6); } });
     expect(scene.pick(40, 38)).toBeNull();
+  });
+
+  it("picks the entity whose colour is on screen, in random crowds on shared rows", () => {
+    let seed = 7;
+    const rnd = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 12) % n; };
+    // Channel bits 1..7 tell the seven colours apart under any shading.
+    const vols = Array.from({ length: 7 }, (_, i) => block(5 + rnd(6), 5 + rnd(6), 4 + rnd(9), undefined, [i + 1 & 1 ? 200 : 0, i + 1 & 2 ? 200 : 0, i + 1 & 4 ? 200 : 0]));
+    const caches = vols.map((vol) => cacheOf(vol, false));
+    for (let round = 0; round < 60; round++) {
+      const scene = S.createScene(64, 64, { background: 0, outline: false, shadows: false });
+      const terrain = round % 3 === 0 ? (stage: P.Stage) => { for (let i = 0; i < 40; i++) stage.setPixel(12 + i, 32, P.packRgba(9, 9, 9), 0); } : undefined;
+      vols.forEach((volume, i) => scene.add({
+        id: String(i + 1), volume, cache: round % 2 && rnd(3) === 0 ? undefined : caches[i],
+        x: rnd(30) - 15, y: (rnd(3) - 1) * 8, yaw: rnd(8) * Math.PI / 4,
+      }));
+      scene.render({ onBeforeEntities: terrain });
+      scene.stage.buf32.forEach((c, i) => {
+        const bits = [0, 8, 16].reduce((m, sh, k) => m | ((c >>> sh & 255) > 20 ? 1 << k : 0), 0);
+        const got = scene.pick(i % 64, Math.floor(i / 64))?.id ?? "0";
+        if (got !== String(bits)) throw new Error(`round ${round}, pixel ${i % 64},${Math.floor(i / 64)}: shows ${bits}, picks ${got}`);
+      });
+    }
   });
 
   it("hides a cached entity behind terrain drawn in onBeforeEntities", () => {
@@ -146,10 +168,22 @@ describe("createLoop", () => {
   }));
 });
 
+describe("dampedSpring at low frame rates", () => {
+  it.each([1 / 60, 0.05, 0.1, 0.5])("follow settles on the target in steps of %d s", (dt) => {
+    const cam = S.createCamera();
+    for (let t = 0; t < 5; t += dt) cam.follow(100, 0, dt);
+    expect(cam.x).toBeCloseTo(100, 1);
+  });
+});
+
 describe("createLoop fixedDt", () => {
   it.each([0, -1, NaN])("rejects %d, which would tick for ever or not at all", (fixedDt) => {
     expect(() => S.createLoop(() => {}, () => {}, { fixedDt })).toThrow(RangeError);
   });
+});
+
+it("stage.pick finds nothing at a position that is not a number", () => {
+  expect(P.createStage(4, 4).pick(NaN, 1)).toBeNull();
 });
 
 describe("wrapAngle", () => {
