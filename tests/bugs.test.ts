@@ -171,7 +171,7 @@ const cube4 = Array.from({ length: 64 }, (_, i) => [i & 3, (i >> 2) & 3, i >> 4]
 describe("parseVox", () => {
   it("loads the first model of a multi-model file that has no scene graph", () => {
     const vol = I.parseVox(voxFile(voxModel([2, 2, 2], [[0, 0, 0], [1, 1, 1]]), voxModel([2, 2, 2], [[0, 0, 0]])));
-    expect(cells(vol)).toEqual(["0,0,0", "1,1,1"]);
+    expect(cells(vol)).toEqual(["0,1,0", "1,0,1"]);
   });
 
   // _r bytes: identity, x and y negated (half turn about z), quarter turn about z.
@@ -616,5 +616,93 @@ describe("edge cases found in review", () => {
     for (let i = 0; i < 600; i++) scene.add({ id: `e${i}`, cache, x: i ? 9999 : 0 });
     scene.render();
     expect(scene.pick(20, 16)?.id).toBe("e0");
+  });
+});
+
+describe("lettering reads the right way round", () => {
+  // A red F on the front of a blue slab, 5 wide and 7 high. fAt(right, up) is seen by a viewer facing the front.
+  const F = ["#####", "#....", "#....", "####.", "#....", "#....", "#...."];
+  const fAt = (right: number, up: number) => F[6 - up][right] === "#";
+
+  /** Rows of the front face as drawn, `#` where the red letter shows, seen from the camera side. */
+  const drawn = (vol: P.Volume) => {
+    const scene = S.createScene(40, 40, { squash: 0.3, outline: false, shadows: false });
+    scene.add({ id: "f", volume: vol });
+    scene.render();
+    const { aw, buf32, idBuf } = scene.stage;
+    const px: Array<[number, number]> = [];
+    for (let i = 0; i < idBuf.length; i++) {
+      const r = buf32[i] & 255, b = (buf32[i] >>> 16) & 255;
+      if (idBuf[i] && r > b) px.push([i % aw, Math.floor(i / aw)]);
+    }
+    if (px.length === 0) return [];
+    const x0 = Math.min(...px.map((p) => p[0])), x1 = Math.max(...px.map((p) => p[0]));
+    const y0 = Math.min(...px.map((p) => p[1])), y1 = Math.max(...px.map((p) => p[1]));
+    const rows = Array.from({ length: y1 - y0 + 1 }, () => new Array<string>(x1 - x0 + 1).fill("."));
+    for (const [x, y] of px) rows[y - y0][x - x0] = "#";
+    return rows.map((r) => r.join(""));
+  };
+  const expectF = (vol: P.Volume) => {
+    const rows = drawn(vol);
+    expect(rows.length).toBeGreaterThan(4);
+    expect(rows[0]).toMatch(/^#+$/);
+    expect(rows[rows.length - 1]).toMatch(/^#+\.+$/);
+  };
+
+  /** OBJ boxes, one per letter cell plus the slab, with `at` placing (right, up, towards the viewer). */
+  const objF = (at: (r: number, u: number, f: number) => number[]) => {
+    const lines: string[] = [];
+    let n = 0;
+    const box = (mtl: string, r0: number, u0: number, f0: number, r1: number, u1: number, f1: number) => {
+      lines.push(`usemtl ${mtl}`);
+      for (const [r, u, f] of [[r0, u0, f0], [r1, u0, f0], [r1, u1, f0], [r0, u1, f0], [r0, u0, f1], [r1, u0, f1], [r1, u1, f1], [r0, u1, f1]]) lines.push(`v ${at(r, u, f).join(" ")}`);
+      for (const q of [[1, 2, 3, 4], [5, 6, 7, 8], [1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [4, 1, 5, 8]]) lines.push(`f ${q.map((i) => i + n).join(" ")}`);
+      n += 8;
+    };
+    box("blue", 0, 0, 0, 5, 7, 2);
+    for (let r = 0; r < 5; r++) for (let u = 0; u < 7; u++) if (fAt(r, u)) box("red", r, u, 2, r + 1, u + 1, 3);
+    return lines.join("\n");
+  };
+  const mtl = "newmtl red\nKd 1 0 0\nnewmtl blue\nKd 0 0 1";
+
+  it("from a Y-up mesh, whose front faces +Z as in glTF", () => {
+    expectF(I.parseObjToVolume(objF((r, u, f) => [r, u, f]), { mtl, resolution: 7, colors: 0 }));
+  });
+  it("from a Z-up mesh, whose front faces -Y as in Blender", () => {
+    expectF(I.parseObjToVolume(objF((r, u, f) => [r, -f, u]), { mtl, axisUp: "z", resolution: 7, colors: 0 }));
+  });
+
+  const voxF: number[][] = [];
+  for (let r = 0; r < 5; r++) for (let u = 0; u < 7; u++) voxF.push([r, 0, u, fAt(r, u) ? 1 : 2], [r, 1, u, 2], [r, 2, u, 2]);
+  const f = cat(chunk("SIZE", i32(5, 3, 7)), chunk("XYZI", cat(i32(voxF.length), Uint8Array.from(voxF.flat()))));
+  const rgba = new Uint8Array(1024);
+  rgba.set([255, 0, 0, 255, 0, 0, 255, 255]);
+  it("from MagicaVoxel, whose front faces -Y", () => {
+    expectF(I.parseVox(voxFile(f, chunk("RGBA", rgba))));
+  });
+  it("from a MagicaVoxel scene graph", () => {
+    expectF(I.parseVox(voxFile(f, trn(0, 1), chunk("nSHP", cat(i32(1), dict(), i32(1, 0), dict())), chunk("RGBA", rgba))));
+  });
+
+  const view = (w: number, h: number, at: (x: number, y: number) => number[] | null) => {
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = at(x, y); if (c) data.set([...c, 255], (y * w + x) * 4); }
+    return { width: w, height: h, data };
+  };
+  it("carves a side view that faces left and a back view seen from behind, as views_to_slices.py does", () => {
+    const grey = () => [90, 90, 90];
+    // A wedge of 9 slices: full length at the ground, only the front (the left of SIDE) at the top.
+    const vol = I.carveFourViews({
+      top: view(6, 8, grey),
+      side: view(8, 9, (x, y) => (x <= y ? [90, 90, 90] : null)),
+      front: view(6, 9, grey),
+      // Red on the viewer's left from behind is the model's right.
+      back: view(6, 9, (x) => (x < 3 ? [255, 0, 0] : [0, 0, 255])),
+    }, { shade: 0 });
+    const top = [];
+    for (let y = 0; y < 8; y++) if (vol.occ[8 * vol.strideZ + y * 6 + 3]) top.push(y);
+    expect(top).toEqual([7]);
+    const rgbAt = (x: number, y: number, z: number) => { const p = (z * vol.strideZ + y * 6 + x) * 3; return [vol.rgb[p], vol.rgb[p + 1], vol.rgb[p + 2]]; };
+    expect([rgbAt(2, 0, 0), rgbAt(3, 0, 0)]).toEqual([[0, 0, 255], [255, 0, 0]]);
   });
 });

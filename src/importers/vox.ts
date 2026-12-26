@@ -218,6 +218,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
     return [p & 255, (p >>> 8) & 255, (p >>> 16) & 255];
   };
 
+  // MagicaVoxel's front faces -y and a volume's faces +y, so y is flipped below.
   // Without a scene graph several models are animation frames, so show the first.
   if (opts.modelIndex !== undefined || !nodes.has(0)) {
     const idx = opts.modelIndex ?? 0;
@@ -228,7 +229,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
     for (let i = 0; i + 3 < m.voxels.length; i += 4) {
       const ci = m.voxels[i + 3];
       const info = matMap.get(ci);
-      vb.set(m.voxels[i], m.voxels[i + 1], m.voxels[i + 2], colorOf(ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
+      vb.set(m.voxels[i], sy - 1 - m.voxels[i + 1], m.voxels[i + 2], colorOf(ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
     }
     return vb.build({ normals: opts.normals ?? true });
   }
@@ -281,7 +282,7 @@ export function parseVox(input: Uint8Array | ArrayBuffer, opts: ParseVoxOptions 
   const vb = createVolume(w, l, h, { name: opts.name ?? "vox" });
   for (const p of placed) {
     const info = matMap.get(p.ci);
-    vb.set(p.x - minX, p.y - minY, p.z - minZ, colorOf(p.ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
+    vb.set(p.x - minX, maxY - p.y, p.z - minZ, colorOf(p.ci), info?.material ?? MAT_MATTE, info?.emissive ?? false);
   }
   return vb.build({ normals: opts.normals ?? true });
 }

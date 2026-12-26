@@ -220,9 +220,11 @@ describe("zero-dependency importers", () => {
     const vol = parseVox(concatBytes(hdr, main), { name: "mini" });
 
     expect(vol.occCount).toBe(2);
-    expect(vol.mat[0]).toBe(MAT_GLASS);
+    // MagicaVoxel's front row, y = 0, is the row nearest the camera, y = 2, in a volume.
+    const front = 2 * 3;
+    expect(vol.mat[front]).toBe(MAT_GLASS);
     expect(vol.emi[2 * 9 + 1 * 3 + 2]).toBe(1);
-    expect([vol.rgb[0], vol.rgb[1], vol.rgb[2]]).toEqual([10, 200, 30]);
+    expect(Array.from(vol.rgb.subarray(front * 3, front * 3 + 3))).toEqual([10, 200, 30]);
     expect(vol.vNorm).not.toBeNull();
   });
 

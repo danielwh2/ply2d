@@ -98,7 +98,9 @@ export function voxelizeMesh(mesh: MeshData, opts: VoxelizeOptions = {}): Volume
     throw new Error(`Mesh '${mesh.name}' contains no triangles`);
   }
   const axisUp = opts.axisUp ?? "y";
-  const toZUp = (p: Vec3): Vec3 => (axisUp === "y" ? [p[0], -p[2], p[1]] : [p[0], p[1], p[2]]);
+  // Volumes run +y towards the camera, so a mesh's front (+Z when Y is up, -Y when Z is up) becomes +y.
+  // Copying the axes in any other way shows lettering back to front.
+  const toZUp = (p: Vec3): Vec3 => (axisUp === "y" ? [p[0], p[2], p[1]] : [p[0], -p[1], p[2]]);
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
