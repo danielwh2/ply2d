@@ -172,6 +172,7 @@ export function voxelizeMesh(mesh: MeshData, opts: VoxelizeOptions = {}): Volume
             g = Math.round((g / 255) * (res.u * t.ca[1] + res.v * t.cb[1] + res.w * t.cc[1]));
             bCol = Math.round((bCol / 255) * (res.u * t.ca[2] + res.v * t.cb[2] + res.w * t.cc[2]));
           }
+          let textureAlpha = 1;
           if (t.texture && t.uva && t.uvb && t.uvc) {
             // A hair towards the middle, so a point on the edge between two tiles reads the triangle's own one.
             const at = (k: 0 | 1) => {
@@ -180,11 +181,17 @@ export function voxelizeMesh(mesh: MeshData, opts: VoxelizeOptions = {}): Volume
             };
             const tu = at(0), tv = at(1);
             const [tr, tg, tb, ta] = sampleTexture(t.texture, tu, tv);
-            if (ta <= 127) continue;
+            textureAlpha = ta / 255;
             r = Math.round((r * tr) / 255);
             g = Math.round((g * tg) / 255);
             bCol = Math.round((bCol * tb) / 255);
           }
+          if (t.alphaMask) {
+            const { cutoff, a, b, c } = t.alphaMask;
+            // Interpolate from a so constant alpha stays exact at the cutoff.
+            const alpha = a + res.v * (b - a) + res.w * (c - a);
+            if (alpha * textureAlpha < cutoff) continue;
+          } else if (textureAlpha < 0.5) continue;
           bestD2[i] = res.d2;
           occ[i] = 1;
           const ri = i * 3;
