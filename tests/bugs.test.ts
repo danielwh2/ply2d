@@ -425,6 +425,7 @@ describe("parseGlb", () => {
     expect(await visible(200, 0.5)).toBe(0);
     expect(await visible(255, 0.5)).toBe(full);
     expect(await visible(0, 1, 0)).toBe(full);
+    expect(await visible(170, 0.6, 0.4)).toBe(full);
   });
 
   it("interpolates MASK vertex alpha even without a texture", async () => {
@@ -434,6 +435,21 @@ describe("parseGlb", () => {
     const vol = await I.parseGlbToVolume(glbOf(json, bin), { resolution: 6 });
     expect(vol.occ[0]).toBe(0);
     expect(vol.occ[5]).toBe(1);
+  });
+
+  it("keeps vertex alpha that rounds just under the MASK cutoff", async () => {
+    const count = async (alphas: number[], alphaCutoff: number, resolution: number) => {
+      const { json, bin } = base({ POSITION: 0, COLOR_0: 1 }, { alphaMode: "MASK", alphaCutoff });
+      json.accessors[1].type = "VEC4";
+      const data = new Uint8Array(84);
+      data.set(bin.subarray(0, 36));
+      new Float32Array(data.buffer, 36, 12).set(alphas.flatMap((a) => [1, 1, 1, a]));
+      json.bufferViews[1].byteLength = 48;
+      return (await I.parseGlbToVolume(glbOf(json, data), { resolution })).occCount;
+    };
+    expect(await count([1, 0, 0], 0, 6)).toBe(await count([1, 1, 1], 0, 6));
+    const edge = await count([0, 0.5, 0.5], 0.5, 9);
+    expect(edge).toBe(9);
   });
 
   it("turns linear factors and vertex colours into sRGB", async () => {

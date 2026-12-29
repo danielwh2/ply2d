@@ -190,7 +190,8 @@ export function voxelizeMesh(mesh: MeshData, opts: VoxelizeOptions = {}): Volume
             const { cutoff, a, b, c } = t.alphaMask;
             // Interpolate from a so constant alpha stays exact at the cutoff.
             const alpha = a + res.v * (b - a) + res.w * (c - a);
-            if (alpha * textureAlpha < cutoff) continue;
+            // Rounding must not drop coverage that equals the cutoff.
+            if (alpha * textureAlpha < cutoff - 1e-6) continue;
           } else if (textureAlpha < 0.5) continue;
           bestD2[i] = res.d2;
           occ[i] = 1;
