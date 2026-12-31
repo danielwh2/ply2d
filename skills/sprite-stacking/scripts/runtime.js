@@ -1237,7 +1237,7 @@ function blitCachedSprite(stage, sp, x, y, baseDepth = 0, { ignoreZ = false } = 
       off += len;
     }
   }
-  if (!ignoreZ && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+  if (stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
 }
 
 // src/rig.ts
