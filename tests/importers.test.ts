@@ -258,6 +258,11 @@ describe("zero-dependency importers", () => {
     expect(await occupancy(1)).toEqual([0, 0, 0, 0]);
   });
 
+  it.each([NaN, 0.5, -1, 1])("rejects invalid Aseprite frame %s before reading cels", async (frame) => {
+    const ase = await buildAsepriteFixture();
+    await expect(parseAseprite(ase, { frame })).rejects.toThrow(RangeError);
+  });
+
   it("parses Aseprite files with raw + zlib-compressed cels and skips hidden layers", async () => {
     const ase = await buildAsepriteFixture();
     const vol = await parseAseprite(ase, { name: "layered" });

@@ -47,7 +47,7 @@ export async function parseAseprite(input: Uint8Array | ArrayBuffer, opts: Parse
   const transparentIndex = bytes[28];
   const targetFrame = opts.frame ?? 0;
 
-  if (targetFrame < 0 || targetFrame >= frameCount) {
+  if (!Number.isInteger(targetFrame) || targetFrame < 0 || targetFrame >= frameCount) {
     throw new RangeError(`Aseprite frame ${targetFrame} out of range (file has ${frameCount} frame(s))`);
   }
   if (colorDepth !== 32 && colorDepth !== 16 && colorDepth !== 8) {
