@@ -102,6 +102,7 @@ interface GltfJson {
     emissiveFactor?: number[];
     emissiveTexture?: { index: number };
     alphaMode?: string;
+    alphaCutoff?: number;
   }>;
   textures?: Array<{ source?: number }>;
   images?: Array<{ bufferView?: number; mimeType?: string }>;
@@ -310,6 +311,7 @@ export async function parseGlb(input: Uint8Array | ArrayBuffer, opts: ParseGlbOp
           const top = col ? col.data.reduce((m, v) => Math.max(m, v), 0) : 0;
           const isFloat = col && gltf.accessors?.[prim.attributes.COLOR_0]?.componentType === 5126;
           const colMax = top < (isFloat ? 16 : 2) ? 1 : top < 256 ? 255 : 65535; // floats may run past 1 for brightness
+          const getAlpha = (i: number) => (bcf[3] ?? 1) * (col?.comps === 4 ? col.data[i * 4 + 3] / colMax : 1);
           const getCol = (i: number): Color3 | undefined => col ? [
             toSrgb(col.data[i * col.comps] / colMax),
             toSrgb(col.data[i * col.comps + 1] / colMax),
@@ -324,6 +326,9 @@ export async function parseGlb(input: Uint8Array | ArrayBuffer, opts: ParseGlbOp
             const i1 = ind ? ind.data[i + 1] : i + 1;
             const i2 = ind ? ind.data[i + 2] : i + 2;
             const tri: MeshTriangle = { a: getPos(i0), b: getPos(i1), c: getPos(i2), color, material, emissive, texture };
+            if (matDef?.alphaMode === "MASK") {
+              tri.alphaMask = { cutoff: matDef.alphaCutoff ?? 0.5, a: getAlpha(i0), b: getAlpha(i1), c: getAlpha(i2) };
+            }
             const ca = getCol(i0), cb = getCol(i1), cc = getCol(i2);
             if (ca && cb && cc) { tri.ca = ca; tri.cb = cb; tri.cc = cc; }
             const uva = getUv(i0), uvb = getUv(i1), uvc = getUv(i2);
