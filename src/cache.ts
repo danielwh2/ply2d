@@ -186,7 +186,8 @@ export function blitCachedSprite(
       off += len;
     }
   }
-  if (!ignoreZ && stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
+  // ignoreZ skips depth and ID writes, not dirty tracking: bakeSpanSprite scans only the dirty rect.
+  if (stage.markDirty) stage.markDirty(bx0, by0, bx1, by1);
 }
 
 /**
