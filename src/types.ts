@@ -457,6 +457,8 @@ export interface MeshTriangle {
   material: MaterialId;
   emissive: boolean;
   texture?: RgbaImage | null;
+  /** MASK cutoff and per-vertex alpha, including the material factor. */
+  alphaMask?: { cutoff: number; a: number; b: number; c: number };
 }
 
 export interface MeshData {

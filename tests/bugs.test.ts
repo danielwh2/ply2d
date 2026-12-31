@@ -409,6 +409,49 @@ describe("parseGlb", () => {
     expect((await I.parseGlbToVolume(glbOf(mask, bin), { resolution: 6 })).occCount).toBe(0);
   });
 
+  it("applies the MASK cutoff to the product of texture and material alpha", async () => {
+    const visible = async (alpha: number, factor: number, alphaCutoff?: number) => {
+      const png = await I.encodePng({ width: 1, height: 1, data: new Uint8ClampedArray([90, 80, 70, alpha]) });
+      const { json, bin } = base({ POSITION: 0, TEXCOORD_0: 2 }, {
+        alphaMode: "MASK", alphaCutoff,
+        pbrMetallicRoughness: { baseColorTexture: { index: 0 }, baseColorFactor: [1, 1, 1, factor] },
+      }, png);
+      return (await I.parseGlbToVolume(glbOf(json, bin), { resolution: 6 })).occCount;
+    };
+    const full = await visible(255, 1);
+    expect(full).toBeGreaterThan(5);
+    expect(await visible(64, 1, 0.2)).toBe(full);
+    expect(await visible(200, 1, 0.8)).toBe(0);
+    expect(await visible(200, 0.5)).toBe(0);
+    expect(await visible(255, 0.5)).toBe(full);
+    expect(await visible(0, 1, 0)).toBe(full);
+    expect(await visible(170, 0.6, 0.4)).toBe(full);
+  });
+
+  it("interpolates MASK vertex alpha even without a texture", async () => {
+    const { json, bin } = base({ POSITION: 0, COLOR_0: 1 }, { alphaMode: "MASK" });
+    Object.assign(json.accessors[1], { type: "VEC4", componentType: 5121, normalized: true });
+    bin.set([255, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 0], 36);
+    const vol = await I.parseGlbToVolume(glbOf(json, bin), { resolution: 6 });
+    expect(vol.occ[0]).toBe(0);
+    expect(vol.occ[5]).toBe(1);
+  });
+
+  it("keeps vertex alpha that rounds just under the MASK cutoff", async () => {
+    const count = async (alphas: number[], alphaCutoff: number, resolution: number) => {
+      const { json, bin } = base({ POSITION: 0, COLOR_0: 1 }, { alphaMode: "MASK", alphaCutoff });
+      json.accessors[1].type = "VEC4";
+      const data = new Uint8Array(84);
+      data.set(bin.subarray(0, 36));
+      new Float32Array(data.buffer, 36, 12).set(alphas.flatMap((a) => [1, 1, 1, a]));
+      json.bufferViews[1].byteLength = 48;
+      return (await I.parseGlbToVolume(glbOf(json, data), { resolution })).occCount;
+    };
+    expect(await count([1, 0, 0], 0, 6)).toBe(await count([1, 1, 1], 0, 6));
+    const edge = await count([0, 0.5, 0.5], 0.5, 9);
+    expect(edge).toBe(9);
+  });
+
   it("turns linear factors and vertex colours into sRGB", async () => {
     const { json, bin } = base({ POSITION: 0, COLOR_0: 1 }, { pbrMetallicRoughness: { baseColorFactor: [0.2158605, 1, 0, 1] } });
     new Float32Array(bin.buffer, 36, 3).set([0.0331, 0.2158605, 1]);
