@@ -224,6 +224,16 @@ export interface Scene {
 /** Pick ID of every entity past the 510th, never handed back by `pick`. The outline needs some ID there. */
 const SHARED_PICK_ID = 511;
 
+/** Whether anything inside the dirty rect wrote depth. Colour-only blits dirty the stage without it. */
+function hasDepth({ zBuf, aw, _dirtyAll, dirtyX0, dirtyY0, dirtyX1, dirtyY1 }: Stage) {
+  const written = (z: number) => z > -1e9;
+  if (_dirtyAll) return zBuf.some(written);
+  for (let y = dirtyY0; y <= dirtyY1; y++) {
+    if (zBuf.subarray(y * aw + dirtyX0, y * aw + dirtyX1 + 1).some(written)) return true;
+  }
+  return false;
+}
+
 export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Scene {
   const squash = opts.squash ?? 0.68;
   const lift = opts.lift ?? 1.0;
@@ -328,7 +338,7 @@ export function createScene(aw: number, ah: number, opts: SceneOptions = {}): Sc
       stage.clear(scene.background);
       if (onBeforeEntities) onBeforeEntities(stage, q.originX, q.originY);
       // Terrain drawn above has depth of its own, which can hide a sprite.
-      const hasTerrain = stage._dirtyAll || stage.dirtyX0 <= stage.dirtyX1;
+      const hasTerrain = hasDepth(stage);
 
       const shadowList: ShadowInstance[] = [];
       const liveList: Array<{ entity: SceneEntity; vol: Volume; M: ReturnType<typeof rotZXY>; bx: number; by: number; bz: number }> = [];

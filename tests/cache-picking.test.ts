@@ -89,3 +89,16 @@ it("marks the dirty rect when blitting a cached sprite with ignoreZ, so it can b
   expect(baked.runCount).toBe(1);
   expect(baked.px[0]).toBe(color);
 });
+
+it("keeps cached sprites in paint order after a colour-only blit under them", () => {
+  const sprite = (color: number) => createTurntableCache((stage, _angle, x, y) => {
+    stage.setPixel(x, y, color, 50, 128 | 7);
+  }, { size: 8, outline: false });
+  const first = sprite(packRgba(200, 40, 40));
+  const second = sprite(packRgba(40, 200, 40));
+  const scene = createScene(32, 32, { outline: false, shadows: false });
+  scene.add({ id: "first", cache: first });
+  scene.add({ id: "second", cache: second });
+  scene.render({ onBeforeEntities: (stage) => blitCachedSprite(stage, first.get(0), 1, 1, 0, { ignoreZ: true }) });
+  expect(scene.pick(16, 16)?.id).toBe("second");
+});
